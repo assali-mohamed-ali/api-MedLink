@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM maven:3.9-eclipse-temurin-26 AS build
+FROM maven:3.10.0-eclipse-temurin-27 AS build
 WORKDIR /app
 COPY pom.xml .
 COPY .mvn .mvn
@@ -8,7 +8,7 @@ RUN --mount=type=cache,target=/root/.m2 ./mvnw -B -DskipTests dependency:go-offl
 COPY src src
 RUN --mount=type=cache,target=/root/.m2 ./mvnw -B -DskipTests package
 
-FROM eclipse-temurin:17-jre-jammy AS runtime
+FROM eclipse-temurin:25-jre-jammy AS runtime
 # Ubuntu security fixes land before the base image is rebuilt: apply them here.
 RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
