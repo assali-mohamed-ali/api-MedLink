@@ -6,7 +6,7 @@
 # profile below, docker-compose.yml, staging and prod connect as the runtime role medlink_app.
 services:
   postgres:
-    image: 'postgres:18'
+    image: 'postgres:19'
     environment:
       - 'POSTGRES_DB=mydatabase'
       - 'POSTGRES_PASSWORD=secret'
@@ -29,7 +29,7 @@ services:
 
   # Keycloak has its own database (separate container + volume), never the app's one.
   keycloak-db:
-    image: 'postgres:18'
+    image: 'postgres:19'
     labels:
       # not the app datasource: hide it from spring-boot-docker-compose
       org.springframework.boot.ignore: 'true'
@@ -47,7 +47,7 @@ services:
       retries: 10
 
   keycloak:
-    image: 'quay.io/keycloak/keycloak:26.8.1'
+    image: 'quay.io/keycloak/keycloak:26.8.2-3'
     command: ['start-dev', '--import-realm']
     labels:
       org.springframework.boot.ignore: 'true'
@@ -87,7 +87,7 @@ services:
   # keycloak/dev/dev-practitioners.json (fixed ids, used by the dev seed) to the realm, then exits.
   # Existing users are skipped, so it runs at every start. Logs: docker compose logs keycloak-dev-users.
   keycloak-dev-users:
-    image: 'quay.io/keycloak/keycloak:26.8.1'
+    image: 'quay.io/keycloak/keycloak:26.8.2-3'
     entrypoint: ['bash', '/opt/keycloak/dev/import-dev-users.sh']
     restart: 'no'
     labels:
@@ -105,7 +105,7 @@ services:
 
   # Catches every mail the API sends in dev: inbox at http://localhost:8025, SMTP on 1025.
   mailpit:
-    image: 'axllent/mailpit:v1.31.6'
+    image: 'axllent/mailpit:v1.34.0'
     labels:
       org.springframework.boot.ignore: 'true'
     ports:

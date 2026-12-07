@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:18
+    image: postgres:19
     environment:
       POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB must be set}
       POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER must be set}
@@ -87,7 +87,7 @@ services:
 
   # Keycloak has its own database (separate container + volume), never the app's one.
   keycloak-db:
-    image: postgres:18
+    image: postgres:19
     environment:
       POSTGRES_DB: ${KEYCLOAK_DB_NAME:-keycloak}
       POSTGRES_USER: ${KEYCLOAK_DB_USER:-keycloak}
@@ -103,7 +103,7 @@ services:
       retries: 10
 
   keycloak:
-    image: quay.io/keycloak/keycloak:26.8.1
+    image: quay.io/keycloak/keycloak:26.8.2-3
     # start-dev locally; set KEYCLOAK_START_MODE=start for staging/prod.
     # --import-realm only creates the realm if it does not exist yet (data kept in keycloak-db-data).
     command: ['${KEYCLOAK_START_MODE:-start-dev}', '--import-realm']
@@ -141,7 +141,7 @@ services:
 
   # Catches every mail in dev and local runs: inbox at http://localhost:8025.
   mailpit:
-    image: axllent/mailpit:v1.31.6
+    image: axllent/mailpit:v1.34.0
     ports:
       - '1025:1025'
       - '8025:8025'
@@ -170,7 +170,7 @@ services:
       start_period: 10s
 
   prometheus:
-    image: prom/prometheus:v3.15.0
+    image: prom/prometheus:v3.16.0
     volumes:
       - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./monitoring/alerts/alert-rules.yml:/etc/prometheus/alert-rules.yml:ro
