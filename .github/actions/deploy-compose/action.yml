@@ -94,6 +94,10 @@ runs:
         rm -f "$RUNNER_TEMP/secrets.json"
         printf "APP_IMAGE='%s'\n" "$DEPLOY_IMAGE" >> "$RUNNER_TEMP/deploy.env"
 
+    - name: Verify candidate SMTP settings before copying deployment files
+      shell: bash
+      run: python3 deploy/smtp_preflight.py --env-file "$RUNNER_TEMP/deploy.env"
+
     - name: Configure SSH
       shell: bash
       env:
