@@ -125,6 +125,27 @@ class AdminUserControllerTest {
     }
 
     @Test
+    void listReportsProfilePresenceEvenWhenKeycloakRolesDisagree() throws Exception {
+        Patient registered = new Patient("Patient", "Synthétique", LocalDate.of(1990, 1, 1), null, null);
+        registered.setId(keycloakId);
+        registered.setEmail(email);
+        registered.setUsername(email);
+        patients.saveAndFlush(registered);
+
+        KeycloakUser withProfile = new KeycloakUser(keycloakId, email, "Patient", "Synthétique", true, true);
+        KeycloakUser staffOnly = new KeycloakUser(UUID.randomUUID(), "staff-" + email, "Staff", "Dev", true, true);
+        when(keycloak.searchUsers("", 0, 20)).thenReturn(new KeycloakUserPage(List.of(
+                new KeycloakUserPage.Entry(withProfile, List.of("/practitioners", "/administrative-staff")),
+                new KeycloakUserPage.Entry(staffOnly, "/administrative-staff")), 2));
+
+        asStaff(get("/api/admin/users"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].ambiguousRole").value(true))
+                .andExpect(jsonPath("$.items[0].hasPatientProfile").value(true))
+                .andExpect(jsonPath("$.items[1].hasPatientProfile").value(false));
+    }
+
+    @Test
     void aPageSizeOutOfRangeIsRefused() throws Exception {
         asStaff(get("/api/admin/users").param("size", "0"))
                 .andExpect(status().isBadRequest())

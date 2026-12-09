@@ -124,11 +124,8 @@ public class AdminUserService {
 
     public ListedAccounts list(String search, int page, int size) {
         KeycloakUserPage accounts = keycloak.searchUsers(search, page, size);
-        String patientGroup = RoleGroups.pathOf(Roles.PATIENT);
-        var candidates = accounts.items().stream()
-                .filter(entry -> entry.groupPaths().contains(patientGroup))
-                .map(entry -> entry.user().id()).toList();
-        Set<UUID> profileIds = candidates.isEmpty() ? Set.of() : Set.copyOf(patients.findProfileIds(candidates));
+        var ids = accounts.items().stream().map(entry -> entry.user().id()).toList();
+        Set<UUID> profileIds = ids.isEmpty() ? Set.of() : Set.copyOf(patients.findProfileIds(ids));
         return new ListedAccounts(accounts, profileIds);
     }
 
