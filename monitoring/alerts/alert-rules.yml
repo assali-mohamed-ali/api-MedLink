@@ -9,12 +9,44 @@ groups:
         annotations:
           summary: 'api-MedLink down ({{ $labels.job }})'
       - alert: HighErrorRate
-        expr: sum by (job, instance) (rate(http_server_requests_seconds_count{status=~"5.."}[5m])) / sum by (job, instance) (rate(http_server_requests_seconds_count[5m])) > 0.05
+        expr: |
+          (sum by (job, instance) (increase(http_server_requests_seconds_count{job=~"api-medlink-.+",status=~"5.."}[5m]))
+          / sum by (job, instance) (increase(http_server_requests_seconds_count{job=~"api-medlink-.+"}[5m]))) > 0.01
+          and sum by (job, instance) (increase(http_server_requests_seconds_count{job=~"api-medlink-.+"}[5m])) >= 100
         for: 5m
         labels:
           severity: warning
         annotations:
-          summary: 'Taux 5xx > 5% sur 5m'
+          summary: 'API 5xx above 1% ({{ $labels.job }})'
+      - alert: AuthenticationInfrastructureErrors
+        expr: |
+          (sum by (job, instance) (increase(http_server_requests_seconds_count{job=~"api-medlink-.+",method="POST",uri="/api/auth/login",status=~"5.."}[5m]))
+          / sum by (job, instance) (increase(http_server_requests_seconds_count{job=~"api-medlink-.+",method="POST",uri="/api/auth/login"}[5m]))) > 0.02
+          and sum by (job, instance) (increase(http_server_requests_seconds_count{job=~"api-medlink-.+",method="POST",uri="/api/auth/login"}[5m])) >= 20
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Authentication infrastructure errors above 2% ({{ $labels.job }})'
+      - alert: AuthenticationLatencyHigh
+        expr: |
+          histogram_quantile(0.95, sum by (job, instance, le) (rate(http_server_requests_seconds_bucket{job=~"api-medlink-.+",method="POST",uri="/api/auth/login"}[5m]))) > 2
+          and sum by (job, instance) (increase(http_server_requests_seconds_count{job=~"api-medlink-.+",method="POST",uri="/api/auth/login"}[5m])) >= 20
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Authentication P95 exceeds 2 seconds ({{ $labels.job }})'
+      - alert: MailSmtpFailures
+        expr: |
+          (sum by (job, instance) (increase(medlink_mail_smtp_total{job=~"api-medlink-.+",outcome="failed"}[5m]))
+          / sum by (job, instance) (increase(medlink_mail_smtp_total{job=~"api-medlink-.+"}[5m]))) > 0.05
+          and sum by (job, instance) (increase(medlink_mail_smtp_total{job=~"api-medlink-.+"}[5m])) >= 10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'SMTP failures above 5% ({{ $labels.job }})'
       - alert: HighLatencyP95
         expr: histogram_quantile(0.95, sum by (job, instance, le) (rate(http_server_requests_seconds_bucket[5m]))) > 1
         for: 10m
