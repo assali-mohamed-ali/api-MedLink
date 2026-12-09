@@ -3,6 +3,7 @@ package com.example.apimedlink.functional;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.net.http.HttpResponse;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -31,6 +32,20 @@ class LoginFunctionalTest extends FunctionalTestBase {
                 .as("only our three roles, not Keycloak's built-in ones")
                 .contains("\"roles\":[\"PATIENT\"]");
         assertThat(browser.call("/api/users/_health").statusCode()).as("the session works").isEqualTo(200);
+    }
+
+    @Test
+    void anAccountWithoutAnApplicationRoleLeavesNoSessionAnywhere() throws Exception {
+        String email = uniqueEmail("login-no-role");
+        UUID id = console.createUserInGroups(email, PASSWORD, List.of());
+        Browser browser = new Browser();
+
+        HttpResponse<String> response = browser.apiLogin(email, PASSWORD);
+
+        assertThat(response.statusCode()).isEqualTo(403);
+        assertThat(Browser.json(response).get("code")).isEqualTo("ACCOUNT_SETUP_INCOMPLETE");
+        assertThat(browser.call("/api/auth/me").statusCode()).isEqualTo(401);
+        assertThat(console.sessions(id)).isEmpty();
     }
 
     @Test
@@ -139,6 +154,7 @@ class LoginFunctionalTest extends FunctionalTestBase {
                 "/api/auth/login", "{\"email\":\"" + email + "\",\"password\":\"" + PASSWORD + "\"}", false);
 
         assertThat(response.statusCode()).isEqualTo(403);
+        assertThat(Browser.json(response).get("code")).isEqualTo("CSRF_REJECTED");
         assertThat(browser.call("/api/users/_health").statusCode()).as("no session").isEqualTo(401);
     }
 
