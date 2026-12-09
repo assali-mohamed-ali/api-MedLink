@@ -28,7 +28,7 @@ The investigation used isolated checkouts of the fetched staging branches. Both 
 | E2E | Critical | Existing dashboard browser smoke uses loopback API fixtures. The referenced staging workflows checked health and basic routes. | Live browser smoke passed six public staging checks and four read-only production checks. The dashboard promotion path now waits for the new smoke after staging jobs. Authenticated acceptance requires synthetic identities, controlled mail, and deployable paired images. | [API #179](https://github.com/assali-mohamed-ali/api-MedLink/issues/179) · [Dashboard PR #66](https://github.com/assali-mohamed-ali/medlink-dashboard/pull/66) | BLOCKED |
 | SEC | High | Threat model and existing issues identify core hardening areas. Live Keycloak admin MFA, role permissions, runtime headers and object controls require targeted evidence. | Auth role guard and SMTP TLS hostname changes are included in the first batches. Complete access matrix, private infrastructure checks and DevSecOps gates remain pending. | [API #57](https://github.com/assali-mohamed-ali/api-MedLink/issues/57) · [API #64](https://github.com/assali-mohamed-ali/api-MedLink/issues/64) · [API #68](https://github.com/assali-mohamed-ali/api-MedLink/issues/68) | OPEN |
 | MON | High | Existing Prometheus and Alertmanager configuration require delivery and coverage verification. | Added login error and latency alerts, SMTP result metrics and alerts, and a stricter API 5xx threshold. Unit test and promtool pass. Live scraping, outbox and identity metrics, dependency alerts and routing remain pending. | [API #163](https://github.com/assali-mohamed-ali/api-MedLink/issues/163) · [API PR #194](https://github.com/assali-mohamed-ali/api-MedLink/pull/194) | IMPLEMENTED_NOT_VALIDATED |
-| RESTORE | High | The repository records a historical developer recovery drill and an open production off-host recovery gap. | Fresh isolated PostgreSQL, Keycloak and encrypted document recovery needs authorized backup access or a synthetic backup fixture and drill. See [backup and restoration](backup-restore.md). | [API #182](https://github.com/assali-mohamed-ali/api-MedLink/issues/182) | BLOCKED |
+| RESTORE | High | The repository records a historical developer recovery drill and an open production off-host recovery gap. | A fresh isolated drill restored both encrypted PostgreSQL backups, confirmed the same synthetic identity UUID in both databases, and verified Keycloak realm discovery after restart. Off-host production backups and encrypted document recovery remain blocked on access. See [backup and restoration](backup-restore.md). | [API #182](https://github.com/assali-mohamed-ali/api-MedLink/issues/182) | BLOCKED |
 
 ## Branch and deployment baseline
 
@@ -50,7 +50,35 @@ The counts are from `git rev-list --left-right --count`. Reviewed product fixes 
 - Deploy the reviewed API change to staging first so the dashboard can recognize the explicit CSRF refusal. Older APIs remain compatible with the dashboard's ordinary 403 handling. Deploy and validate the dashboard on the same release candidate.
 - Before deploying the SMTP change, confirm the expected sender and secret exist in the approved Vault paths `medlink/staging/api` and `medlink/prod/api`. Use the stdin-based secret procedure in [Vault operations](vault.md). An authorized operator can verify presence without showing the secret with `vault kv get -format=json medlink/staging/api | jq -e ' .data.data.MAIL_PASSWORD | strings | length > 0 ' >/dev/null` (repeat with `medlink/prod/api`). On the host, use `docker compose --env-file .env -f docker-compose.yml -f docker-compose.server.yml config -q` to verify without printing rendered credentials. Confirm actual SMTP delivery through a controlled recipient. Never use a real patient's address.
 - From an authorized deployment host, obtain service IDs with `docker compose ps -q <service>` in the relevant Compose project. Use `docker inspect --format '{{.Config.Image}}' <container-id>` for the precise requested ref. Compare with the release record and confirm image RepoDigests with `docker image inspect --format '{{json .RepoDigests}}' <image>`. Record both components and both environments in the deployment log.
-- If staging is degraded after deployment, choose an independently verified compatible prior pair from deployment records, verify both attestations, inspect migration compatibility, and redeploy both components by immutable digest with their existing deploy actions. Verify the actual digests, the anonymous smoke, and authenticated synthetic checks before closing the incident. Production rollback requires separate approval and a production ref admitted for that rollback. See [server operations](servers.md) and [backup and restore](backup-restore.md).
+- If staging is degraded after deployment, choose an independently verified compatible prior pair from deployment records, verify both attestations, inspect migration compatibility, and have the authorized operator redeploy both components by immutable digest as described below. Verify the actual digests, the anonymous smoke, and authenticated synthetic checks before closing the incident. Production rollback requires separate approval and a production ref admitted for that rollback. See [server operations](servers.md) and [backup and restore](backup-restore.md).
+
+### Approved operator rollback
+
+Use verified prior image references from the same compatible release. Confirm the rollback can read the current schema
+and that no deployment is running. Record the currently deployed pair first. Back up each environment file to a
+private, operator-controlled location before updating its image line.
+
+From the API deployment directory, set the approved `APP_IMAGE` in `.env` using the existing image-update script
+when available or the procedure in [deployment rollback](../DEPLOYMENT.md#rollback). Apply the server overlay:
+
+```sh
+docker compose --env-file .env -f docker-compose.yml -f docker-compose.server.yml config -q
+docker compose --env-file .env -f docker-compose.yml -f docker-compose.server.yml pull app
+docker compose --env-file .env -f docker-compose.yml -f docker-compose.server.yml up -d --no-build app
+```
+
+From the dashboard deployment directory, set the approved `FRONTEND_IMAGE` digest in `.frontend.env` and retain
+`FRONTEND_HOST_PORT`. Recreate only the dashboard service:
+
+```sh
+docker compose --env-file .frontend.env -f docker-compose.frontend.yml config -q
+docker compose --env-file .frontend.env -f docker-compose.frontend.yml pull dashboard
+docker compose --env-file .frontend.env -f docker-compose.frontend.yml up -d --no-build dashboard
+```
+
+Verify both running digests, `/readyz`, `/healthz` and the public authentication smoke. Validate authenticated
+workflows exclusively in staging. Keep the hold in place if any check fails. If the target pair requires an older
+schema, stop and use the approved restore runbook after reviewing write-loss implications.
 
 ### Production hold and release resumption
 
@@ -95,6 +123,7 @@ No application PR has been merged. The batches preserve BFF session and token ow
 | `docker run --rm -i rhysd/actionlint:1.7.12 - < .github/workflows/container-security.yml` | Passed on the dashboard smoke workflow. |
 | `./mvnw -o -B -Dtest=MailMetricsTest test` | SMTP success and failure counters passed. |
 | `docker run --rm --entrypoint /bin/promtool -v "$PWD/monitoring/alerts:/alerts:ro" prom/prometheus:v3.15.0 check rules /alerts/alert-rules.yml` | All nine Prometheus rules validated. |
+| `bash /tmp/medlink-remediation-restore.sh` | Local Compose drill passed using PostgreSQL 16 and Keycloak 26.8.1 with a synthetic realm. Same-run encrypted backups recovered the application marker, matching Keycloak identity UUID and realm discovery. |
 | `bash scripts/db-backup.test.sh`, `bash .github/scripts/test/wait-for-staging.test.sh`, `bash .github/scripts/test/cd-attestations.test.sh` | Backup guardrails passed all 17 script cases, staging wait passed, and attestation workflow configuration checks passed. |
 
 Playwright ran with the existing pinned 1.57.0 package and Ubuntu 24.04 Chromium build in temporary storage, since the local Ubuntu 26.04 host is outside that package's supported matrix. The proposed CI job explicitly uses Ubuntu 24.04.
