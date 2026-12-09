@@ -26,7 +26,7 @@ public final class AdminUserMapper {
                         .toList());
     }
 
-    public static AdminUserDto toDto(KeycloakUserPage.Entry entry) {
+    public static AdminUserDto toCreatedStaffDto(KeycloakUserPage.Entry entry) {
         return toDto(entry, false);
     }
 

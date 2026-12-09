@@ -140,6 +140,7 @@ class AdminUserControllerTest {
                 .andExpect(jsonPath("$.id").value(keycloakId.toString()))
                 .andExpect(jsonPath("$.email").value(email))
                 .andExpect(jsonPath("$.role").value("ADMINISTRATIVE_STAFF"))
+                .andExpect(jsonPath("$.hasPatientProfile").value(false))
                 .andExpect(jsonPath("$.emailVerified").value(false));
 
         verify(keycloak).createUser(email, email, "Karim", "Mansour", "/administrative-staff");
