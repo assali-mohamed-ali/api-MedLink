@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:19
+    image: postgres:18
     environment:
       POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB must be set}
       POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER must be set}
@@ -87,7 +87,7 @@ services:
 
   # Keycloak has its own database (separate container + volume), never the app's one.
   keycloak-db:
-    image: postgres:19
+    image: postgres:18
     environment:
       POSTGRES_DB: ${KEYCLOAK_DB_NAME:-keycloak}
       POSTGRES_USER: ${KEYCLOAK_DB_USER:-keycloak}

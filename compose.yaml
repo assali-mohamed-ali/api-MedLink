@@ -6,7 +6,7 @@
 # profile below, docker-compose.yml, staging and prod connect as the runtime role medlink_app.
 services:
   postgres:
-    image: 'postgres:19'
+    image: 'postgres:18'
     environment:
       - 'POSTGRES_DB=mydatabase'
       - 'POSTGRES_PASSWORD=secret'
@@ -29,7 +29,7 @@ services:
 
   # Keycloak has its own database (separate container + volume), never the app's one.
   keycloak-db:
-    image: 'postgres:19'
+    image: 'postgres:18'
     labels:
       # not the app datasource: hide it from spring-boot-docker-compose
       org.springframework.boot.ignore: 'true'
