@@ -50,3 +50,10 @@ pre-commit autoupdate
 pre-commit validate-config
 pre-commit run --all-files
 ```
+
+The AI disclosure check accepts a same-repository, master-targeted Dependabot PR
+without the human form when GitHub confirms that every commit is validly signed
+and authored by Dependabot. Mixed-authorship PRs, release automation PRs and
+PRs that explicitly include the form use normal disclosure validation. The check
+runs the target branch's policy with read-only permissions. A contributor must
+complete the human acknowledgment for AI-assisted work.
