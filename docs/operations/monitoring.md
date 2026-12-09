@@ -57,3 +57,20 @@ source. The corresponding Spring properties are
 `app.security-alerts.interval`, and `app.security-alerts.cooldown`. Cooldown
 state lives in the API process, so a restart or multiple API replicas can
 produce duplicate email. The email includes the account ID when available.
+
+## Authentication and SMTP signals
+
+The login infrastructure alert counts server errors from `POST /api/auth/login`. It requires
+at least 20 requests per five-minute window and fires after five minutes above 2%. The login latency alert
+uses the same sample floor and fires when P95 stays above two seconds. Review the API readiness and
+private Keycloak logs on an authentication alert. Use only synthetic accounts to verify login after recovery.
+
+The `medlink_mail_smtp_total` counter records relay acceptance and SMTP send exceptions. The only
+outcome values are `accepted` and `failed`. Relay acceptance does not establish inbox receipt.
+The failure alert requires 10 attempts per five-minute window. For low-volume environments, additionally
+verify receipt in an approved staging mailbox. On alert, check private health, Vault configuration, relay
+authentication and TLS. Inspect mail logs using redacted provider error classes. Avoid bulk resends until token
+expiry and previous delivery have been checked.
+
+Registration closure is an intentional 503, so a generic 5xx registration query would count it as an
+infrastructure error. Use explicit outcome instrumentation when extending alerts to registration.
