@@ -1,5 +1,7 @@
 ## Description
 
+<!-- Development PRs target master. Promotion PRs follow master → staging → prod. -->
+
 <!-- Décrivez le changement, le contexte et le ticket lié -->
 
 ## Type de changement

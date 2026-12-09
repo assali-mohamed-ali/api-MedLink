@@ -17,7 +17,7 @@ codes, password changes and account management will too.
   page reaches the browser: [decision record 0001](decisions/0001-login-password-grant.md) (GitHub #50).
 - **Authorization:** deny by default, roles from the signed token, "own data only" checks, and a role × route
   matrix that fails the build when a route has no rule.
-- **Delivery:** CI/security checks on PRs to `staging`, deploy + smoke-test on merge, a cross-repository gate that
+- **Delivery:** CI/security checks on development PRs to `master`, deploy + smoke-test on merge, a cross-repository gate that
   waits for both the API and dashboard staging jobs, then deployment of the same verified digest to production.
   The legacy release path (`staging` → `prod` PR, Release Please, `vX.Y.Z` tag deploy) remains available behind
   `AUTO_DEPLOY_PROD=false`; do not enable either path on diverged branches until reconciled.
@@ -271,7 +271,7 @@ flowchart LR
 | Container + IaC | `container-scan.yml`: Trivy config and image | Push/PR | Fails on HIGH/CRITICAL |
 | DAST | `dast-zap.yml`: ZAP baseline against the running app | PRs, pushes to `master`/`staging`, Mondays | Fails on FAIL rules; unauthenticated only |
 | Dependency updates | `dependabot.yml`: Maven, Actions, Dockerfile and compose images, 7-day cooldown | Mondays | Opens grouped PRs, reviewed like any PR |
-| Release + deploy | `cd.yml` + `release-please.yml`: image digest, SBOM/provenance, Cosign, Compose over SSH, staging smoke tests, SemVer release | PR to `staging`, push to `staging`, lowercase tags `v*` | Stage deployment is smoke-tested; checked promotion/release PRs; only release tags deploy production |
+| Release + deploy | `cd.yml` + `release-please.yml`: image digest, SBOM/provenance, Cosign, Compose over SSH, staging smoke tests, SemVer release | PR to `master`, push to `staging`, lowercase tags `v*` | Stage deployment is smoke-tested; checked promotion/release PRs; only release tags deploy production |
 | Monitoring | `monitoring/`: alerts AppDown, 5xx > 5 %, p95 > 1 s, heap > 90 % | Continuous | Alerts reach no one: Alertmanager has no target |
 | Audit | `audit_entries` (every 403), Keycloak events (logins, lockouts) | Continuous | Stored; reading the trail: MLink-115 |
 | Vulnerability intake | `SECURITY.md` | On report | Private disclosure path |
@@ -377,7 +377,7 @@ blocking SCA and Trivy, cookie hardening, `postgres:latest` pinned, staff withou
 
 ### Rules
 
-1. One YouTrack task per change. After the staged-release migration, branch from `staging` (`feat/`, `fix/`, `core/`, `docs/`, `chore/`) and PR to `staging`; workflow/config bootstrap changes may first PR to `master`. Fill the template honestly, including AI disclosure.
+1. One YouTrack task per change. Branch from current `master` and open a development PR to `master`. Fill the template honestly, including AI disclosure.
 2. Never store or accept a password or a role in the API, and never take the caller's role or id from a request body.
 3. New endpoint = DTO + mapper + service + controller + a line in the access matrix + a test for the right role
    and one for the wrong role. Services never return a DTO.

@@ -50,3 +50,5 @@ pre-commit autoupdate
 pre-commit validate-config
 pre-commit run --all-files
 ```
+
+See the [branch and release policy](docs/branch-policy.md) for PR targets and promotions.
