@@ -50,8 +50,14 @@ bad="${FULL/pg-value/two\\nlines}"
 if printf '%s' "$bad" | render env /deploy/env/staging.env > /dev/null 2>&1; then fail "a newline in a value was accepted"; else pass "a newline in a value is refused"; fi
 
 nomail="${FULL/,\"MAIL_PASSWORD\":\"mail-value\"/}"
-printf '%s' "$nomail" | render env /deploy/env/staging.env > "$WORK/n.env" 2> "$WORK/n.err" && pass "a missing mail password does not stop the deploy" || fail "missing mail password stopped the deploy"
-grep -q 'MAIL_PASSWORD' "$WORK/n.err" && pass "a missing mail password is reported" || fail "missing mail password not reported"
+for env in staging production; do
+    if printf '%s' "$nomail" | render env "/deploy/env/$env.env" > "$WORK/n.env" 2> "$WORK/n.err"; then
+        fail "$env: a missing SMTP password was accepted"
+    else
+        grep -q 'MAIL_PASSWORD' "$WORK/n.err" && [ ! -s "$WORK/n.env" ] &&
+            pass "$env: a missing SMTP password rejects the configuration" || fail "$env: expected a redacted error"
+    fi
+done
 
 for e in staging production; do
     f="$DEPLOY/env/$e.env"
@@ -85,6 +91,14 @@ printf '%s' "$FULL" | render env /deploy/env/staging.env > "$WORK/compose.env"
 echo 'APP_IMAGE=example/api@sha256:0000' >> "$WORK/compose.env"
 (cd "$ROOT" && docker compose --env-file "$(host_path "$WORK/compose.env")" -f docker-compose.yml -f deploy/docker-compose.server.yml config) > "$WORK/config.yml" 2> "$WORK/config.err" &&
     pass "the overlay is valid" || fail "compose config: $(cat "$WORK/config.err")"
+sed '/^MAIL_PASSWORD=/d' "$WORK/compose.env" > "$WORK/no-mail-compose.env"
+if (cd "$ROOT" && unset MAIL_PASSWORD && docker compose --env-file "$(host_path "$WORK/no-mail-compose.env")" \
+    -f docker-compose.yml -f deploy/docker-compose.server.yml config -q) > /dev/null 2> "$WORK/no-mail-compose.err"; then
+    fail "server fallback without an SMTP password was accepted"
+else
+    grep -q 'MAIL_PASSWORD' "$WORK/no-mail-compose.err" &&
+        pass "server fallback requires an SMTP password" || fail "expected a configuration error naming MAIL_PASSWORD"
+fi
 [ "$(grep -c 'published:' "$WORK/config.yml")" = 1 ] && pass "only the API publishes a port" || fail "published ports: $(grep -c 'published:' "$WORK/config.yml")"
 grep -q 'host_ip: 127.0.0.1' "$WORK/config.yml" && pass "the API port is bound to the configured address" || fail "API port not bound"
 [ "$(grep -c 'restart: unless-stopped' "$WORK/config.yml")" = 5 ] && pass "the five services come back after a reboot" || fail "restart policies: $(grep -c 'restart: unless-stopped' "$WORK/config.yml")"
