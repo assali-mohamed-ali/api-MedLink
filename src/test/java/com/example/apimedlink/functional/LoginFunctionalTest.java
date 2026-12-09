@@ -19,6 +19,47 @@ class LoginFunctionalTest extends FunctionalTestBase {
     final KeycloakConsole console = new KeycloakConsole();
 
     @Test
+    void browserReplaysOnlyTwoProvenStaleWritesAfterSessionRotation() throws Exception {
+        String driver = System.getenv("MEDLINK_CSRF_BROWSER_DRIVER");
+        org.junit.jupiter.api.Assumptions.assumeTrue(driver != null && !driver.isBlank(),
+                "Set MEDLINK_CSRF_BROWSER_DRIVER to the dashboard Chromium regression");
+        String email = uniqueEmail("browser-csrf");
+        console.createUser(email, PASSWORD);
+        ProcessBuilder builder = new ProcessBuilder("python3", driver, appUrl(""));
+        builder.environment().put("MEDLINK_CSRF_TEST_EMAIL", email);
+        builder.environment().put("MEDLINK_CSRF_TEST_PASSWORD", PASSWORD);
+        builder.redirectErrorStream(true);
+        Process browser = builder.start();
+        if (!browser.waitFor(90, java.util.concurrent.TimeUnit.SECONDS)) {
+            browser.destroyForcibly();
+            throw new AssertionError("Chromium CSRF regression timed out");
+        }
+        assertThat(browser.exitValue())
+                .as("Chromium CSRF regression, redacted status: %s", new String(browser.getInputStream().readAllBytes(),
+                        java.nio.charset.StandardCharsets.UTF_8))
+                .isZero();
+    }
+
+    @Test
+    void successfulLoginAndLogoutInvalidateTheBrowserCsrfCookie() throws Exception {
+        String email = uniqueEmail("csrf-rotation");
+        console.createUser(email, PASSWORD);
+        Browser browser = new Browser();
+        browser.call("/api/auth/csrf");
+        String anonymous = browser.cookies.value("XSRF-TOKEN");
+        assertThat(anonymous).isNotEmpty();
+
+        assertThat(browser.apiLogin(email, PASSWORD).statusCode()).isEqualTo(200);
+        assertThat(browser.cookies.value("XSRF-TOKEN")).isNull();
+        browser.call("/api/auth/csrf");
+        assertThat(browser.cookies.value("XSRF-TOKEN")).isNotEmpty().isNotEqualTo(anonymous);
+
+        assertThat(browser.logout().statusCode()).isEqualTo(204);
+        assertThat(browser.cookies.value("XSRF-TOKEN")).isNull();
+        assertThat(browser.call("/api/auth/me").statusCode()).isEqualTo(401);
+    }
+
+    @Test
     void aVerifiedPatientLogsInAndGetsASession() throws Exception {
         String email = uniqueEmail("login");
         UUID id = console.createUser(email, PASSWORD);

@@ -30,14 +30,7 @@ import tools.jackson.databind.json.JsonMapper;
 public class SecurityConfig {
 
     @Bean
-    SecurityFilterChain filterChain(
-            HttpSecurity http,
-            OAuth2AuthorizedClientManager authorizedClients,
-            JsonMapper json,
-            AuditService audit,
-            RouteWords routeWords,
-            SessionRevocationStore revocations,
-            @Value("${server.servlet.session.cookie.secure:false}") boolean secureCookies) throws Exception {
+    CookieCsrfTokenRepository csrfTokens(@Value("${server.servlet.session.cookie.secure:false}") boolean secureCookies) {
         // Same cookie as csrf.spa() (readable by the SPA), plus SameSite and Secure like the session cookie (MLink-84);
         // when not forced Secure, it stays Secure on HTTPS requests (the repository's default)
         CookieCsrfTokenRepository csrfTokens = CookieCsrfTokenRepository.withHttpOnlyFalse();
@@ -47,6 +40,18 @@ public class SecurityConfig {
                 cookie.secure(true);
             }
         });
+        return csrfTokens;
+    }
+
+    @Bean
+    SecurityFilterChain filterChain(
+            HttpSecurity http,
+            OAuth2AuthorizedClientManager authorizedClients,
+            JsonMapper json,
+            AuditService audit,
+            RouteWords routeWords,
+            SessionRevocationStore revocations,
+            CookieCsrfTokenRepository csrfTokens) throws Exception {
         http
                 .cors(Customizer.withDefaults())
                 .csrf(csrf -> csrf.spa().csrfTokenRepository(csrfTokens))
