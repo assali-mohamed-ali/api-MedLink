@@ -21,6 +21,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Test authentication and SMTP alert behavior
+        run: |
+          docker run --rm --entrypoint /bin/promtool \
+            -v "$PWD/monitoring/alerts:/alerts:ro" -w /alerts \
+            prom/prometheus:v3.15.0 test rules alert-rules.test.yml
+
       # GitHub #53: the Terraform container must match the production profile.
       - name: Check the production container configuration
         run: bash scripts/ci/check-prod-config.sh
