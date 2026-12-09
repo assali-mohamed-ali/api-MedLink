@@ -28,6 +28,16 @@ groups:
           severity: warning
         annotations:
           summary: 'Authentication infrastructure errors above 2% ({{ $labels.job }})'
+      - alert: RegistrationInfrastructureErrors
+        expr: |
+          (sum by (job, instance) (increase(medlink_registration_total{job=~"api-medlink-.+",outcome="infrastructure_error"}[5m]))
+          / sum by (job, instance) (increase(medlink_registration_total{job=~"api-medlink-.+",outcome!="closed"}[5m]))) > 0.02
+          and sum by (job, instance) (increase(medlink_registration_total{job=~"api-medlink-.+",outcome!="closed"}[5m])) >= 10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Registration infrastructure errors above 2% ({{ $labels.job }})'
       - alert: AuthenticationLatencyHigh
         expr: |
           histogram_quantile(0.95, sum by (job, instance, le) (rate(http_server_requests_seconds_bucket{job=~"api-medlink-.+",method="POST",uri="/api/auth/login"}[5m]))) > 2

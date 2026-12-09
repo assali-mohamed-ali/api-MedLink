@@ -74,3 +74,14 @@ expiry and previous delivery have been checked.
 
 Registration closure is an intentional 503, so a generic 5xx registration query would count it as an
 infrastructure error. Use explicit outcome instrumentation when extending alerts to registration.
+
+The API emits `medlink_registration_total` with the fixed outcomes `accepted`,
+`closed`, `rejected`, and `infrastructure_error`. The registration infrastructure
+alert excludes deliberate consent closures from both the error numerator and the
+traffic floor. A request rejected before route processing is outside this counter.
+
+Run `promtool test rules alert-rules.test.yml` from `monitoring/alerts` for threshold,
+low-traffic, missing-series, closure and recovery evidence. Compare the live
+login histogram's method, URI and status labels with the rules and confirm that
+Prometheus adds the expected job and instance labels. Confirm Alertmanager delivery
+with an approved test receiver before production acceptance.
