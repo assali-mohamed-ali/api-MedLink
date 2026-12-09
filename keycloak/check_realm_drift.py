@@ -20,7 +20,21 @@ CLIENT_FIELDS = (
 
 
 def named(items, field):
-    return {item[field]: item for item in items}
+    if not isinstance(items, list):
+        raise ValueError("Expected an array")
+    result = {}
+    for item in items:
+        name = item[field]
+        if not isinstance(name, str) or not name or name in result:
+            raise ValueError("Invalid or duplicate name")
+        result[name] = item
+    return result
+
+
+def string_list(value):
+    if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
+        raise ValueError("Expected a string array")
+    return value
 
 
 def compare_fields(drift, prefix, observed, expected, fields):
@@ -30,7 +44,7 @@ def compare_fields(drift, prefix, observed, expected, fields):
 def find_drift(expected, observed, bff_base_url):
     drift = []
     compare_fields(drift, "realm", observed, expected, REALM_FIELDS)
-    if observed.get("defaultGroups", []):
+    if string_list(observed["defaultGroups"]):
         drift.append("realm.defaultGroups")
 
     actual_roles = named(observed["roles"]["realm"], "name")
@@ -43,9 +57,13 @@ def find_drift(expected, observed, bff_base_url):
     for group in expected["groups"]:
         name = group["name"]
         actual = actual_groups.get(name, {})
-        if sorted(actual.get("realmRoles", [])) != sorted(group["realmRoles"]):
+        if "realmRoles" not in actual or sorted(string_list(actual["realmRoles"])) != sorted(group["realmRoles"]):
             drift.append(f"groups.{name}.realmRoles")
-        if actual.get("clientRoles", {}).get("realm-management"):
+        children = actual.get("subGroups", [])
+        named(children, "name")
+        if children or actual.get("subGroupCount", 0) != 0:
+            drift.append(f"groups.{name}.subGroups")
+        if string_list(actual.get("clientRoles", {}).get("realm-management", [])):
             drift.append(f"groups.{name}.realm-management")
 
     actual_clients = named(observed["clients"], "clientId")
@@ -76,6 +94,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("snapshot", type=Path, help="private partial export with clients, groups and roles")
     parser.add_argument("--bff-base-url", required=True, help="approved HTTPS origin of the MedLink BFF")
+    parser.add_argument("--default-groups-json", type=Path,
+                        help="private GET default-groups response captured with the partial export")
     args = parser.parse_args()
     try:
         origin = urlsplit(args.bff_base_url)
@@ -84,6 +104,12 @@ def main():
             raise ValueError("Expected HTTPS BFF origin")
         expected = json.loads(BASELINE.read_text(encoding="utf-8"))
         observed = json.loads(args.snapshot.read_text(encoding="utf-8"))
+        if args.default_groups_json is not None:
+            groups = named(json.loads(args.default_groups_json.read_text(encoding="utf-8")), "id")
+            paths = string_list([group["path"] for group in groups.values()])
+            if "defaultGroups" in observed and sorted(string_list(observed["defaultGroups"])) != sorted(paths):
+                raise ValueError("Conflicting default group evidence")
+            observed["defaultGroups"] = paths
         drift = find_drift(expected, observed, args.bff_base_url.rstrip("/"))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         # Exported values, credentials and local file paths must stay out of logs.

@@ -9,8 +9,11 @@ From the API checkout at the release commit, run:
 
 ```sh
 python3 keycloak/check_realm_drift.py /path/to/private-realm-export.json \
-  --bff-base-url https://staging.med-l.ink
+  --bff-base-url https://staging.med-l.ink \
+  --default-groups-json /path/to/private-default-groups.json
 ```
+
+If the partial export omits `defaultGroups`, capture the private `GET /admin/realms/medlink/default-groups` response during the same readback. An explicit empty array proves there are no default groups. Missing, malformed or conflicting evidence returns exit 2.
 
 Use the approved production BFF origin for production. Exit 0 means the selected contract matches. Exit 1
 returns the fields that differ. Exit 2 means the input could not be verified. The output contains only

@@ -15,6 +15,7 @@ class RealmDriftTest(unittest.TestCase):
         self.expected = json.loads(BASELINE.read_text(encoding="utf-8"))
         self.observed = copy.deepcopy(self.expected)
         self.observed.pop("users")
+        self.observed["defaultGroups"] = []
         bff = self.observed["clients"][0]
         bff["rootUrl"] = self.origin
         bff["redirectUris"] = [self.origin + "/login/oauth2/code/keycloak"]
@@ -35,6 +36,29 @@ class RealmDriftTest(unittest.TestCase):
              "groups.administrative-staff.realm-management", "realm.defaultGroups"],
             find_drift(self.expected, self.observed, self.origin),
         )
+
+    def test_rejects_missing_or_malformed_evidence(self):
+        for key, value in (("defaultGroups", None), ("clients", {}), ("groups", None),
+                           ("roles", []), ("clients", [self.observed["clients"][0]] * 2)):
+            with self.subTest(key=key, value=value):
+                export = {**self.observed, key: value}
+                with self.assertRaises((ValueError, KeyError, TypeError)):
+                    find_drift(self.expected, export, self.origin)
+        del self.observed["defaultGroups"]
+        with self.assertRaises(KeyError):
+            find_drift(self.expected, self.observed, self.origin)
+
+    def test_detects_omitted_definitions_and_unexpected_groups(self):
+        self.observed["roles"]["realm"].pop()
+        self.observed["roles"]["realm"][0]["composite"] = True
+        self.observed["clients"].pop()
+        self.observed["groups"][0]["subGroups"] = [{"name": "synthetic-child"}]
+        del self.observed["groups"][1]["realmRoles"]
+        fields = find_drift(self.expected, self.observed, self.origin)
+        self.assertIn("clients.medlink-admin", fields)
+        self.assertIn("groups.administrative-staff.subGroups", fields)
+        self.assertIn("groups.practitioners.realmRoles", fields)
+        self.assertEqual(2, len([field for field in fields if field.startswith("roles.")]))
 
     def test_cli_reports_paths_without_exported_values(self):
         self.observed["passwordPolicy"] = "synthetic-unexpected-value"
