@@ -1,9 +1,11 @@
 import smtplib
 import ssl
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock
 
-from smtp_preflight import preflight
+from smtp_preflight import preflight, read_settings
 
 CONFIG = {
     "MAIL_HOST": "relay.example.invalid", "MAIL_PORT": "587",
@@ -40,6 +42,15 @@ class PreflightTests(unittest.TestCase):
         call = self.client.send_message.call_args
         self.assertEqual([CONFIG["MEDLINK_SMTP_PROBE_TO"]], call.kwargs["to_addrs"])
         self.assertIn(report["probe_id"], call.args[0]["Subject"])
+
+    def test_reads_only_smtp_fields_without_expanding_file_contents(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / ".env"
+            path.write_text("MAIL_PASSWORD='$(echo synthetic)#value'\nKEYCLOAK_ADMIN_PASSWORD=unused\n")
+            self.assertEqual({"MAIL_PASSWORD": "$(echo synthetic)#value"}, read_settings(path))
+            path.write_text("MAIL_HOST=first\nMAIL_HOST=second\n")
+            with self.assertRaises(ValueError):
+                read_settings(path)
 
     def test_classifies_failures_without_server_responses_or_credentials(self):
         for method, error, expected in (

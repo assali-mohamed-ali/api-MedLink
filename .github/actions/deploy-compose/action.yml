@@ -117,6 +117,7 @@ runs:
         printf "APP_IMAGE='%s'\n" "$DEPLOY_IMAGE" >> "$RUNNER_TEMP/deploy.env"
 
     - name: Verify candidate SMTP settings before copying deployment files
+      if: steps.secrets.outputs.source == 'vault'
       shell: bash
       run: python3 deploy/smtp_preflight.py --env-file "$RUNNER_TEMP/deploy.env"
 
@@ -131,6 +132,20 @@ runs:
         chmod 600 "$HOME/.ssh/deploy_key"
         printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
         chmod 644 "$HOME/.ssh/known_hosts"
+
+    - name: Verify SMTP settings in the server fallback environment
+      if: steps.secrets.outputs.source == 'server'
+      shell: bash
+      env:
+        DEPLOY_HOST: ${{ inputs.host }}
+        DEPLOY_USER: ${{ inputs.user }}
+        DEPLOY_PATH: ${{ inputs.path }}
+      run: |
+        set -euo pipefail
+        SSH_OPTS=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -i "$HOME/.ssh/deploy_key")
+        printf -v deploy_dir '%q' "$DEPLOY_PATH"
+        ssh "${SSH_OPTS[@]}" "$DEPLOY_USER@$DEPLOY_HOST" \
+          "cd $deploy_dir && python3 - --env-file .env" < deploy/smtp_preflight.py
 
     - name: Copy the compose files, realm, database scripts and environment files
       shell: bash
