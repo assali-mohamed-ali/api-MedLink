@@ -43,6 +43,15 @@ class ComposeFilesTest {
     private final Map<String, Map<String, Object>> full = services("docker-compose.yml");
 
     @Test
+    void persistentDatabasesRemainOnTheApprovedPostgresMajor() {
+        for (String service : List.of("postgres", "keycloak-db")) {
+            assertThat(full.get(service).get("image").toString())
+                    .as("%s major upgrade requires a database migration", service)
+                    .matches("postgres:18(?:[.][0-9]+)?(?:@sha256:[0-9a-f]{64})?");
+        }
+    }
+
+    @Test
     void fullStackIsTheDevServicesPlusTheApiAndPrometheus() {
         Set<String> expected = new TreeSet<>(dev.keySet());
         expected.addAll(FULL_STACK_ONLY);
