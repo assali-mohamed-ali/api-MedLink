@@ -17,6 +17,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.web.access.AccessDeniedHandler;
+import org.springframework.security.web.csrf.CsrfException;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -56,8 +57,10 @@ public class JsonAccessDeniedHandler implements AccessDeniedHandler {
         response.setStatus(HttpStatus.FORBIDDEN.value());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setCharacterEncoding("UTF-8");
-        response.getWriter().write(json.writeValueAsString(ErrorBody.of(HttpStatus.FORBIDDEN, "FORBIDDEN",
-                "Vous n'avez pas accès à cette ressource.", null)));
+        var error = refused instanceof CsrfException
+                ? ErrorBody.of(HttpStatus.FORBIDDEN, "CSRF_REJECTED", "Le jeton de sécurité a expiré.", null)
+                : ErrorBody.of(HttpStatus.FORBIDDEN, "FORBIDDEN", "Vous n'avez pas accès à cette ressource.", null);
+        response.getWriter().write(json.writeValueAsString(error));
     }
 
     /**
