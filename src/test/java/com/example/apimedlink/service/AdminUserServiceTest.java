@@ -26,6 +26,7 @@ import com.example.apimedlink.model.Patient;
 import com.example.apimedlink.repository.PatientRepository;
 import com.example.apimedlink.repository.PractitionerRepository;
 import com.example.apimedlink.exception.KeycloakUnavailableException;
+import java.time.Instant;
 import java.time.LocalDate;
 import jakarta.persistence.EntityNotFoundException;
 import jakarta.mail.Session;
@@ -50,6 +51,9 @@ class AdminUserServiceTest {
 
     @Autowired
     AdminUserService admin;
+
+    @Autowired
+    AccountOperationWorker worker;
 
     @Autowired
     UserRepository users;
@@ -358,7 +362,12 @@ class AdminUserServiceTest {
         assertThat(revocations.revokedAt(keycloakId)).as("old sessions are already refused").isPresent();
         verify(keycloak, never()).endSessions(keycloakId);
 
-        admin.changeRole(keycloakId, Roles.ADMINISTRATIVE_STAFF, null, null);
+        assertThatThrownBy(() -> admin.changeRole(keycloakId, Roles.ADMINISTRATIVE_STAFF, null, null))
+                .isInstanceOfSatisfying(ApiException.class,
+                        e -> assertThat(e.getCode()).isEqualTo("OPERATION_PENDING"));
+        assertThat(practitioners.existsById(keycloakId)).isTrue();
+
+        worker.runDue(Instant.now().plusSeconds(60));
 
         assertThat(practitioners.existsById(keycloakId)).as("deleted once Keycloak succeeded").isFalse();
         verify(keycloak).endSessions(keycloakId);
