@@ -68,11 +68,14 @@ public class StatsExportService {
         Instant start = from.atStartOfDay(ZoneOffset.UTC).toInstant();
         Instant end = to.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant();
 
+        // One statement gives every indicator the same PostgreSQL snapshot.
+        var counts = facts.countGroups(start, end, indicators.stream().map(StatsIndicator::name).toList())
+                .stream().collect(Collectors.groupingBy(AppointmentStatsRepository.GroupCount::getIndicator));
         StringBuilder csv = new StringBuilder("indicator,group,count\n");
         List<StatsIndicator> withoutGroup = new ArrayList<>();
         for (StatsIndicator indicator : indicators) {
             int kept = 0;
-            var groups = new ArrayList<>(facts.countGroups(start, end, indicator.name()));
+            var groups = new ArrayList<>(counts.getOrDefault(indicator.name(), List.of()));
             groups.sort(Comparator.comparing(AppointmentStatsRepository.GroupCount::getGroupName));
             for (var group : groups) {
                 if (group.getPatientCount() >= minGroupSize) {

@@ -16,6 +16,7 @@ import jakarta.persistence.EntityManager;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -115,24 +116,27 @@ class AppointmentDomainRepositoryTest {
 
         var from = Instant.parse("2030-01-07T00:00:00Z");
         var to = from.plus(1, ChronoUnit.DAYS);
-        assertThat(stats.countGroups(from, to, "APPOINTMENTS_PER_DAY"))
+        var indicators = List.of("APPOINTMENTS_PER_DAY", "APPOINTMENTS_PER_STATUS", "APPOINTMENTS_PER_SPECIALTY");
+        var counts = stats.countGroups(from, to, indicators);
+        assertThat(counts).hasSize(4);
+        assertThat(counts).filteredOn(group -> group.getIndicator().equals("APPOINTMENTS_PER_DAY"))
                 .singleElement().satisfies(group -> {
                     assertThat(group.getGroupName()).isEqualTo("2030-01-07");
                     assertThat(group.getAppointmentCount()).isEqualTo(2001);
                     assertThat(group.getPatientCount()).isEqualTo(2);
                 });
-        assertThat(stats.countGroups(from, to, "APPOINTMENTS_PER_STATUS"))
+        assertThat(counts).filteredOn(group -> group.getIndicator().equals("APPOINTMENTS_PER_STATUS"))
                 .filteredOn(group -> group.getGroupName().equals("CANCELLED"))
                 .singleElement().satisfies(group -> {
                     assertThat(group.getAppointmentCount()).isEqualTo(2000);
                     assertThat(group.getPatientCount()).isEqualTo(1);
                 });
-        assertThat(stats.countGroups(from, to, "APPOINTMENTS_PER_SPECIALTY"))
+        assertThat(counts).filteredOn(group -> group.getIndicator().equals("APPOINTMENTS_PER_SPECIALTY"))
                 .singleElement().satisfies(group -> {
                     assertThat(group.getGroupName()).isEqualTo(practitioner.getSpecialty().getName());
                     assertThat(group.getPatientCount()).isEqualTo(2);
                 });
-        assertThat(stats.countGroups(to, to.plus(1, ChronoUnit.DAYS), "APPOINTMENTS_PER_DAY")).isEmpty();
+        assertThat(stats.countGroups(to, to.plus(1, ChronoUnit.DAYS), indicators)).isEmpty();
     }
 
     private Practitioner newPractitioner(Clinic clinic) {

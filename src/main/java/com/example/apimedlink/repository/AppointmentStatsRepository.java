@@ -13,6 +13,8 @@ import org.springframework.transaction.annotation.Transactional;
 public interface AppointmentStatsRepository extends Repository<Appointment, UUID> {
 
     interface GroupCount {
+        String getIndicator();
+
         String getGroupName();
 
         long getAppointmentCount();
@@ -22,23 +24,20 @@ public interface AppointmentStatsRepository extends Repository<Appointment, UUID
 
     @Transactional(readOnly = true)
     @Query(value = """
-            WITH grouped_appointments AS (
-                SELECT CASE :indicator
-                    WHEN 'APPOINTMENTS_PER_DAY' THEN to_char(s.starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')
-                    WHEN 'APPOINTMENTS_PER_STATUS' THEN a.status
-                    WHEN 'APPOINTMENTS_PER_SPECIALTY' THEN sp.name
-                END AS group_name, a.patient_id
-                FROM appointments a
-                JOIN slots s ON s.id = a.slot_id
-                JOIN practitioners pr ON pr.id = s.practitioner_id
-                JOIN specialties sp ON sp.id = pr.specialty_id
-                WHERE s.starts_at >= :from AND s.starts_at < :to
-            )
-            SELECT group_name AS "groupName", count(*) AS "appointmentCount",
-                   count(DISTINCT patient_id) AS "patientCount"
-            FROM grouped_appointments
-            GROUP BY group_name
+            SELECT grouping.indicator AS "indicator", grouping.group_name AS "groupName",
+                   count(*) AS "appointmentCount", count(DISTINCT a.patient_id) AS "patientCount"
+            FROM appointments a
+            JOIN slots s ON s.id = a.slot_id
+            JOIN practitioners pr ON pr.id = s.practitioner_id
+            JOIN specialties sp ON sp.id = pr.specialty_id
+            CROSS JOIN LATERAL (VALUES
+                ('APPOINTMENTS_PER_DAY', to_char(s.starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')),
+                ('APPOINTMENTS_PER_STATUS', a.status),
+                ('APPOINTMENTS_PER_SPECIALTY', sp.name)
+            ) AS grouping(indicator, group_name)
+            WHERE s.starts_at >= :from AND s.starts_at < :to AND grouping.indicator IN (:indicators)
+            GROUP BY grouping.indicator, grouping.group_name
             """, nativeQuery = true)
     List<GroupCount> countGroups(@Param("from") Instant from, @Param("to") Instant to,
-            @Param("indicator") String indicator);
+            @Param("indicators") List<String> indicators);
 }

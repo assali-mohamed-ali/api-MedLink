@@ -40,7 +40,7 @@ class StatsExportServiceTest {
     private record AppointmentFact(Instant startsAt, AppointmentStatus status, String specialty, UUID patientId) {
     }
 
-    private record GroupCount(String getGroupName, long getAppointmentCount, long getPatientCount)
+    private record GroupCount(String getIndicator, String getGroupName, long getAppointmentCount, long getPatientCount)
             implements AppointmentStatsRepository.GroupCount {
     }
 
@@ -73,16 +73,20 @@ class StatsExportServiceTest {
     }
 
     private void databaseHolds(List<AppointmentFact> rows) {
-        when(facts.countGroups(any(), any(), anyString())).thenAnswer(invocation -> {
-            StatsIndicator indicator = StatsIndicator.valueOf(invocation.getArgument(2));
+        when(facts.countGroups(any(), any(), any())).thenAnswer(invocation -> {
+            List<String> indicators = invocation.getArgument(2);
+            return indicators.stream().flatMap(name -> grouped(rows, StatsIndicator.valueOf(name)).stream()).toList();
+        });
+    }
+
+    private static List<GroupCount> grouped(List<AppointmentFact> rows, StatsIndicator indicator) {
             var groups = rows.stream().collect(Collectors.groupingBy(row -> switch (indicator) {
                 case APPOINTMENTS_PER_DAY -> row.startsAt().atZone(ZoneOffset.UTC).toLocalDate().toString();
                 case APPOINTMENTS_PER_STATUS -> row.status().name();
                 case APPOINTMENTS_PER_SPECIALTY -> row.specialty();
             }));
-            return groups.entrySet().stream().map(group -> new GroupCount(group.getKey(), group.getValue().size(),
+            return groups.entrySet().stream().map(group -> new GroupCount(indicator.name(), group.getKey(), group.getValue().size(),
                     group.getValue().stream().map(AppointmentFact::patientId).distinct().count())).toList();
-        });
     }
 
     @Test
@@ -174,6 +178,9 @@ class StatsExportServiceTest {
         databaseHolds(rows);
 
         String csv = service.export(FROM, TO, EnumSet.allOf(StatsIndicator.class));
+
+        verify(facts).countGroups(any(), any(), eq(List.of("APPOINTMENTS_PER_DAY",
+                "APPOINTMENTS_PER_STATUS", "APPOINTMENTS_PER_SPECIALTY")));
 
         String[] lines = csv.split("\n");
         assertThat(lines[0]).isEqualTo("indicator,group,count");
