@@ -20,6 +20,9 @@ jobs:
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@v7
+      - name: Test pull request branch routing
+        run: python3 scripts/ci/test_branch_policy.py
+
 
       # GitHub #53: the Terraform container must match the production profile.
       - name: Check the production container configuration
