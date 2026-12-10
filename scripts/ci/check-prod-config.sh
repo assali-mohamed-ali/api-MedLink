@@ -94,6 +94,20 @@ if [ -n "$obsolete" ]; then
     missing=1
 fi
 
+# Platform upgrades require a dedicated compatibility review for the compiler,
+# both Maven images, and the production runtime.
+if ! grep -Eq '^[[:space:]]*<java.version>17</java.version>[[:space:]]*$' pom.xml ||
+   ! grep -Eq '^FROM eclipse-temurin:17-jre-jammy AS runtime$' docker/Dockerfile; then
+    echo "::error::The compiler target and production runtime must stay on Java 17 until a reviewed migration." >&2
+    missing=1
+fi
+for dockerfile in docker/Dockerfile docker/Dockerfile.dev; do
+    if ! grep -Eq '^FROM maven:3[.]9([.][0-9]+)?-eclipse-temurin-26( AS build)?$' "$dockerfile"; then
+        echo "::error::$dockerfile changes the approved Maven 3.9 and JDK 26 builder baseline." >&2
+        missing=1
+    fi
+done
+
 if [ "$missing" -ne 0 ]; then
     exit 1
 fi
