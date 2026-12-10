@@ -16,14 +16,15 @@ import com.example.apimedlink.exception.ApiException;
 import com.example.apimedlink.model.AppointmentStatus;
 import com.example.apimedlink.model.AuditAction;
 import com.example.apimedlink.model.AuditOutcome;
-import com.example.apimedlink.repository.AppointmentFact;
 import com.example.apimedlink.repository.AppointmentStatsRepository;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 
 /** MLink-95: anonymisation (distinct patients), refusal, trace and validation of the statistics export. */
@@ -35,6 +36,13 @@ class StatsExportServiceTest {
     private final AppointmentStatsRepository facts = mock(AppointmentStatsRepository.class);
     private final AuditService audit = mock(AuditService.class);
     private final StatsExportService service = new StatsExportService(facts, audit, 5);
+
+    private record AppointmentFact(Instant startsAt, AppointmentStatus status, String specialty, UUID patientId) {
+    }
+
+    private record GroupCount(String getIndicator, String getGroupName, long getAppointmentCount, long getPatientCount)
+            implements AppointmentStatsRepository.GroupCount {
+    }
 
     private static AppointmentFact fact(String day, AppointmentStatus status, String specialty, UUID patient) {
         return new AppointmentFact(Instant.parse(day + "T10:00:00Z"), status, specialty, patient);
@@ -65,7 +73,20 @@ class StatsExportServiceTest {
     }
 
     private void databaseHolds(List<AppointmentFact> rows) {
-        when(facts.findFacts(any(), any())).thenReturn(rows);
+        when(facts.countGroups(any(), any(), any())).thenAnswer(invocation -> {
+            List<String> indicators = invocation.getArgument(2);
+            return indicators.stream().flatMap(name -> grouped(rows, StatsIndicator.valueOf(name)).stream()).toList();
+        });
+    }
+
+    private static List<GroupCount> grouped(List<AppointmentFact> rows, StatsIndicator indicator) {
+            var groups = rows.stream().collect(Collectors.groupingBy(row -> switch (indicator) {
+                case APPOINTMENTS_PER_DAY -> row.startsAt().atZone(ZoneOffset.UTC).toLocalDate().toString();
+                case APPOINTMENTS_PER_STATUS -> row.status().name();
+                case APPOINTMENTS_PER_SPECIALTY -> row.specialty();
+            }));
+            return groups.entrySet().stream().map(group -> new GroupCount(indicator.name(), group.getKey(), group.getValue().size(),
+                    group.getValue().stream().map(AppointmentFact::patientId).distinct().count())).toList();
     }
 
     @Test
@@ -157,6 +178,9 @@ class StatsExportServiceTest {
         databaseHolds(rows);
 
         String csv = service.export(FROM, TO, EnumSet.allOf(StatsIndicator.class));
+
+        verify(facts).countGroups(any(), any(), eq(List.of("APPOINTMENTS_PER_DAY",
+                "APPOINTMENTS_PER_STATUS", "APPOINTMENTS_PER_SPECIALTY")));
 
         String[] lines = csv.split("\n");
         assertThat(lines[0]).isEqualTo("indicator,group,count");

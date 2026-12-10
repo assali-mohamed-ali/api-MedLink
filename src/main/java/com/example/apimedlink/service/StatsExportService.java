@@ -3,7 +3,6 @@ package com.example.apimedlink.service;
 import com.example.apimedlink.exception.ApiException;
 import com.example.apimedlink.model.AuditAction;
 import com.example.apimedlink.model.AuditOutcome;
-import com.example.apimedlink.repository.AppointmentFact;
 import com.example.apimedlink.repository.AppointmentStatsRepository;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -11,6 +10,7 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -67,16 +67,20 @@ public class StatsExportService {
 
         Instant start = from.atStartOfDay(ZoneOffset.UTC).toInstant();
         Instant end = to.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant();
-        List<AppointmentFact> rows = facts.findFacts(start, end);
 
+        // One statement gives every indicator the same PostgreSQL snapshot.
+        var counts = facts.countGroups(start, end, indicators.stream().map(StatsIndicator::name).toList())
+                .stream().collect(Collectors.groupingBy(AppointmentStatsRepository.GroupCount::getIndicator));
         StringBuilder csv = new StringBuilder("indicator,group,count\n");
         List<StatsIndicator> withoutGroup = new ArrayList<>();
         for (StatsIndicator indicator : indicators) {
             int kept = 0;
-            for (Map.Entry<String, StatsIndicator.Group> group : indicator.count(rows).entrySet()) {
-                if (group.getValue().patients() >= minGroupSize) {
-                    csv.append(indicator.name()).append(',').append(csvCell(group.getKey())).append(',')
-                            .append(group.getValue().appointments()).append('\n');
+            var groups = new ArrayList<>(counts.getOrDefault(indicator.name(), List.of()));
+            groups.sort(Comparator.comparing(AppointmentStatsRepository.GroupCount::getGroupName));
+            for (var group : groups) {
+                if (group.getPatientCount() >= minGroupSize) {
+                    csv.append(indicator.name()).append(',').append(csvCell(group.getGroupName())).append(',')
+                            .append(group.getAppointmentCount()).append('\n');
                     kept++;
                 }
             }
