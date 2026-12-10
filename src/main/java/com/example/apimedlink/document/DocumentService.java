@@ -17,9 +17,6 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.HexFormat;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicBoolean;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -27,8 +24,6 @@ import org.springframework.data.domain.Sort;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -41,7 +36,6 @@ import org.springframework.web.multipart.MultipartFile;
 @Service
 public class DocumentService {
 
-    private static final Logger log = LoggerFactory.getLogger(DocumentService.class);
     private static final int MAX_TITLE_LENGTH = 200;
     private static final int MAX_FILENAME_LENGTH = 255;
     private static final String FALLBACK_FILENAME = "document";
@@ -60,6 +54,7 @@ public class DocumentService {
     private final OwnershipGuard ownership;
     private final TransactionTemplate transactions;
     private final AppointmentRepository appointments;
+    private final DocumentUploadRecovery recovery;
 
     public DocumentService(
             PatientRepository patients,
@@ -71,7 +66,7 @@ public class DocumentService {
             CurrentUser currentUser,
             OwnershipGuard ownership,
             TransactionTemplate transactions,
-            AppointmentRepository appointments) {
+            AppointmentRepository appointments, DocumentUploadRecovery recovery) {
         this.patients = patients;
         this.documents = documents;
         this.storage = storage;
@@ -82,6 +77,7 @@ public class DocumentService {
         this.ownership = ownership;
         this.transactions = transactions;
         this.appointments = appointments;
+        this.recovery = recovery;
     }
 
     /**
@@ -131,39 +127,28 @@ public class DocumentService {
         EncryptedDocument encrypted = cipher.encrypt(plaintext, documentId, patientId);
         String storageKey = storageKey(patientId, documentId);
 
-        AtomicBoolean rollbackCleanupRegistered = new AtomicBoolean(false);
-        try {
+        return recovery.complete(storageKey, () -> {
             storage.store(storageKey, encrypted.bytes());
-            PatientDocument saved = transactions.execute(status -> {
-                registerRollbackDelete(storageKey, rollbackCleanupRegistered);
-                PatientDocument document = new PatientDocument(
-                        documentId,
-                        patientId,
-                        currentUser.idOrNull(),
-                        cleanTitle,
-                        filename,
-                        contentType,
-                        plaintext.length,
-                        HexFormat.of().formatHex(sha256),
-                        storageKey,
-                        encrypted.keyVersion(),
-                        Instant.now());
-                PatientDocument persisted = documents.saveAndFlush(document);
-                audit.recordInCurrentTransaction(
-                        AuditAction.DOCUMENT_UPLOAD,
-                        AuditResourceType.PATIENT_DOCUMENT.name(),
-                        documentId.toString(),
-                        AuditOutcome.SUCCESS);
-                return persisted;
-            });
-            return saved;
-        } catch (RuntimeException failure) {
-            // The store can commit the PUT before the client sees a response.
-            if (!rollbackCleanupRegistered.get()) {
-                deleteQuietly(storageKey);
-            }
-            throw failure;
-        }
+            PatientDocument document = new PatientDocument(
+                    documentId,
+                    patientId,
+                    currentUser.idOrNull(),
+                    cleanTitle,
+                    filename,
+                    contentType,
+                    plaintext.length,
+                    HexFormat.of().formatHex(sha256),
+                    storageKey,
+                    encrypted.keyVersion(),
+                    Instant.now());
+            PatientDocument persisted = documents.saveAndFlush(document);
+            audit.recordInCurrentTransaction(
+                    AuditAction.DOCUMENT_UPLOAD,
+                    AuditResourceType.PATIENT_DOCUMENT.name(),
+                    documentId.toString(),
+                    AuditOutcome.SUCCESS);
+            return persisted;
+        });
     }
 
     /**
@@ -304,26 +289,4 @@ public class DocumentService {
         return patientId + "/" + documentId;
     }
 
-    private void registerRollbackDelete(String storageKey, AtomicBoolean registered) {
-        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-            return;
-        }
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCompletion(int status) {
-                if (status == TransactionSynchronization.STATUS_ROLLED_BACK) {
-                    deleteQuietly(storageKey);
-                }
-            }
-        });
-        registered.set(true);
-    }
-
-    private void deleteQuietly(String storageKey) {
-        try {
-            storage.delete(storageKey);
-        } catch (RuntimeException cleanupFailed) {
-            log.error("Could not delete the orphaned document object {}", storageKey);
-        }
-    }
 }
