@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.verify;
@@ -149,6 +150,33 @@ class PatientDocumentFailureIntegrationTest {
         assertThat(storage.exists(key.getValue())).as("the object is gone").isFalse();
         assertThat(repository.findByPatientId(patientId, PageRequest.of(0, 10)).getTotalElements())
                 .as("the metadata rolled back").isZero();
+    }
+
+    @Test
+    void aCommittedPutWithALostResponseLeavesNoOrphan() {
+        doAnswer(call -> {
+            call.callRealMethod();
+            throw new StorageException("synthetic lost response");
+        }).when(storage).store(anyString(), any(byte[].class));
+
+        assertThatThrownBy(() -> documents.upload(patientId, "Compte rendu", file()))
+                .isInstanceOf(StorageException.class);
+
+        ArgumentCaptor<String> key = ArgumentCaptor.forClass(String.class);
+        verify(storage).store(key.capture(), any(byte[].class));
+        verify(storage).delete(key.getValue());
+        assertThat(storage.exists(key.getValue())).isFalse();
+        assertThat(repository.findByPatientId(patientId, PageRequest.of(0, 10)).getTotalElements()).isZero();
+    }
+
+    @Test
+    void anObjectLargerThanTheMaximumEncryptedPayloadIsRejectedByStorage() {
+        PatientDocument document = documents.upload(patientId, "Compte rendu", file());
+        byte[] oversized = new byte[Math.toIntExact(DocumentProperties.MAX_FILE_SIZE.toBytes()) + 30];
+        storage.store(document.getStorageKey(), oversized);
+
+        assertThatThrownBy(() -> storage.load(document.getStorageKey()))
+                .isInstanceOf(StorageException.class);
     }
 
     @Test
