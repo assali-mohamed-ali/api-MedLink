@@ -163,7 +163,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: assali-mohamed-ali/medlink-dashboard
-          ref: be7330257cbe249030d7c1b8d848dfc451c93f9d
+          ref: 2cd0d0d910b862b4c9d32b3551655cad8618a705
           path: paired-dashboard
           persist-credentials: false
 
