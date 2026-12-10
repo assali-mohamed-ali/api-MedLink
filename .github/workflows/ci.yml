@@ -124,7 +124,7 @@ jobs:
           retention-days: 7
 
   browser-csrf-rotation:
-    name: Browser CSRF rotation against Keycloak and PostgreSQL
+    name: Browser authentication against Keycloak and PostgreSQL
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -139,7 +139,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: assali-mohamed-ali/medlink-dashboard
-          ref: db9e44308ca5604e6097168b391416e8b1888360
+          ref: 075e21f21a67645ad406c6ebafe23127f0e48ddf
           path: paired-dashboard
           persist-credentials: false
 
@@ -147,6 +147,8 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
+        working-directory: paired-dashboard
+      - run: npm run build
         working-directory: paired-dashboard
 
       - uses: actions/setup-java@v6
@@ -166,4 +168,6 @@ jobs:
       - name: Run the paired browser regression
         env:
           MEDLINK_CSRF_BROWSER_DRIVER: ${{ github.workspace }}/paired-dashboard/scripts/ci/csrf-rotation-browser.py
-        run: ./mvnw -B --no-transfer-progress '-Dtest=LoginFunctionalTest#browserReplaysOnlyTwoProvenStaleWritesAfterSessionRotation' test
+          MEDLINK_DASHBOARD_JOURNEY_DRIVER: ${{ github.workspace }}/paired-dashboard/scripts/ci/patient-auth-browser.py
+          MEDLINK_DASHBOARD_DIST: ${{ github.workspace }}/paired-dashboard/dist
+        run: ./mvnw -B --no-transfer-progress '-Dtest=LoginFunctionalTest#browserReplaysOnlyTwoProvenStaleWritesAfterSessionRotation,PatientBrowserFunctionalTest' test
