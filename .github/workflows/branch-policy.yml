@@ -1,0 +1,35 @@
+name: Branch policy
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+    branches: [master, staging, prod]
+
+permissions: {}
+
+jobs:
+  branch-policy:
+    name: branch-policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Validate pull request source and target
+        shell: bash
+        env:
+          SOURCE_BRANCH: ${{ github.event.pull_request.head.ref }}
+          TARGET_BRANCH: ${{ github.event.pull_request.base.ref }}
+          SOURCE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          TARGET_REPOSITORY: ${{ github.event.pull_request.base.repo.full_name }}
+        run: |
+          case "$TARGET_BRANCH:$SOURCE_BRANCH" in
+            master:feat/?*|master:fix/?*|master:core/?*|master:docs/?*|master:chore/?*|master:epic/?*|master:dependabot/?*)
+              exit 0
+              ;;
+            staging:master|prod:staging)
+              if [[ -n "$SOURCE_REPOSITORY" && "$SOURCE_REPOSITORY" == "$TARGET_REPOSITORY" ]]; then
+                exit 0
+              fi
+              ;;
+          esac
+          echo "::error::Use a development branch into master or a same-repository master-to-staging or staging-to-prod promotion."
+          exit 1

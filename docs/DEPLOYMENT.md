@@ -47,18 +47,10 @@ Create repository secret `CROSS_REPO_TOKEN` in **Settings → Secrets and variab
 other repository's workflow jobs. The repositories are public, so the gate also works without it, but GitHub's
 unauthenticated rate limit is much lower.
 
-Create repository variable `AUTO_DEPLOY_PROD` under **Settings → Secrets and variables → Actions → Variables**.
-Leave it unset to deploy the verified staging image to production automatically after both repositories' staging
-deployments and smoke tests pass; set it to `false` to pause automatic production deployment.
-
-`ENABLE_AUTO_PROMOTION` and `PROMOTION_TOKEN` are the legacy release path. They are only needed when
-`AUTO_DEPLOY_PROD=false` and you want the old `staging -> prod` PR, Release Please and tag-based deployment chain.
-The legacy PR path also needs a fine-grained PAT with **Contents**, **Pull requests**, **Issues**, **Checks** and
-**Commit statuses** access.
-
-For **fully automatic promotion**, do not configure required reviewers on the `production` environment. The
-auto-prod job waits for the API and dashboard staging deploy/smoke jobs, verifies the image signature and deploys
-the same digest. Add a reviewer gate only if you intentionally want production to pause for a human approval.
+Keep `AUTO_DEPLOY_PROD=false` and `ENABLE_AUTO_PROMOTION=false` in the API repository.
+Keep `AUTO_DEPLOY_PROD=false` in the dashboard repository. Keep the production
+environment restricted to an empty deployment ref list pending release-specific approval.
+See the [branch and release policy](branch-policy.md).
 
 Generate the host-key entry and verify its fingerprint through an independent channel before storing
 it:
@@ -137,7 +129,7 @@ database, not the object store, so a MinIO outage leaves readiness `UP` but docu
 
 ## What the workflow does
 
-### 1. Pull request into staging
+### 1. Development PR to master and reviewed promotion to staging
 
 CI and CD validate the PR. The workflows run Maven verification/tests and scan the exact runtime image for HIGH/CRITICAL
 vulnerabilities, secrets and misconfiguration. PR events do not publish or deploy anything.
@@ -158,24 +150,12 @@ After the rollout health check, a separate runner checks:
 Any failure blocks promotion. The checks run from GitHub-hosted runners, so `DEPLOY_HEALTH_URL` must be reachable from
 the public internet or an equivalent runner network.
 
-### 4. Deploy production from the verified staging image
+### 4. Production promotion
 
-After each repository's staging smoke test, its gate waits for the other repository's `deploy-staging` and
-`smoke-staging` jobs at the current staging HEAD. The gate also requires `staging` to contain `master`; a stale staging
-branch cannot deploy to production. Both gates check the individual jobs, not the other workflow's overall conclusion,
-so the two waits cannot deadlock.
-
-When both repositories are green, each auto-prod job verifies the Cosign signature and deploys the **same staging
-digest** to the `production` environment, then runs the production smoke test. `AUTO_DEPLOY_PROD=false` pauses this
-step without changing the staging deployment.
-
-### 5. Legacy release path
-
-With `AUTO_DEPLOY_PROD=false` and `ENABLE_AUTO_PROMOTION=true`, the old path remains available: `PROMOTION_TOKEN` opens
-or updates a `staging -> prod` PR, waits for its checks and merges it. Release Please then calculates the version from
-Conventional Commits, opens and merges its release PR, and creates a lowercase `vX.Y.Z` tag. The tag triggers a fresh
-production build (verify, scan, SBOM, attest, sign) followed by tag-based deployment. This path is separate from the
-automatic staging-digest deployment.
+Production promotion requires a reviewed `staging` to `prod` PR, human approval
+and authenticated acceptance of the exact API and dashboard image pair. The
+current health-job checks are preliminary evidence. Leave the deployment hold
+in place until release-pair verification is available.
 
 ### Version rules
 

@@ -272,7 +272,7 @@ them like any PR: compose images are not what the tests use, so a green CI prove
 
 | Ref / event | Result |
 |---|---|
-| PR to `staging` | CI, PR-title validation, and CD build/image security scan run; nothing is deployed from the PR |
+| Development PR to `master` | CI, PR-title validation, and CD build/image security scan run; nothing is deployed from the PR |
 | Push to `staging` | Verify, build, scan, publish by commit SHA, attest/sign, deploy by immutable digest, smoke-test |
 | Staging smoke-test success | Wait for the other repository's `deploy-staging`/`smoke-staging` jobs; deploy the same digest to production unless `AUTO_DEPLOY_PROD=false` |
 | Push to `prod` | Legacy path: Release Please determines the next SemVer version and opens/updates a release PR |
@@ -285,10 +285,7 @@ repositories, needed for reliable rate limits), repository variable `AUTO_DEPLOY
 described in [Deployment](docs/DEPLOYMENT.md). `PROMOTION_TOKEN` and `ENABLE_AUTO_PROMOTION` are only for the legacy
 release path.
 
-**Current settings (2026-11-27):** `AUTO_DEPLOY_PROD=false` and `ENABLE_AUTO_PROMOTION=true`, so releases take the
-promotion path: `master -> staging` PR, `staging -> prod` PR, Release Please release PR, `vX.Y.Z` tag, production
-deploy. The automatic digest promotion stays off until the team decides to switch; the migration checklist is in
-[Deployment](docs/DEPLOYMENT.md). Servers, Vault, WAF and monitoring: [docs/operations/](docs/operations/).
+Production deployment is on hold pending exact-pair staging acceptance and approval. See [branch policy](docs/branch-policy.md).
 
 ## 8. Dev setup in detail
 

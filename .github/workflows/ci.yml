@@ -22,6 +22,9 @@ jobs:
       - uses: actions/checkout@v7
       - name: Verify the Keycloak realm drift checker
         run: python3 -B -m unittest discover -s keycloak -p 'test_*.py'
+      - name: Test pull request branch routing
+        run: python3 scripts/ci/test_branch_policy.py
+
 
       # GitHub #53: the Terraform container must match the production profile.
       - name: Check the production container configuration
