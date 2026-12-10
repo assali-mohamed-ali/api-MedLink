@@ -73,6 +73,12 @@ class RealmDriftTest(unittest.TestCase):
                 with self.assertRaises((KeyError, ValueError)):
                     find_drift(self.expected, export, self.origin)
 
+    def test_boolean_and_integer_fields_require_the_contract_type(self):
+        self.observed["eventsEnabled"] = int(self.expected["eventsEnabled"])
+        self.observed["clients"][0]["publicClient"] = int(self.expected["clients"][0]["publicClient"])
+        self.assertEqual(["clients.medlink-bff.publicClient", "realm.eventsEnabled"],
+                         find_drift(self.expected, self.observed, self.origin))
+
     def test_requires_composite_evidence_for_medlink_roles(self):
         del self.observed["roles"]["realm"][0]["composite"]
         with self.assertRaises(KeyError):

@@ -38,7 +38,10 @@ def string_list(value):
 
 
 def compare_fields(drift, prefix, observed, expected, fields):
-    drift.extend(f"{prefix}.{field}" for field in fields if observed.get(field) != expected[field])
+    for field in fields:
+        actual = observed.get(field)
+        if field not in observed or type(actual) is not type(expected[field]) or actual != expected[field]:
+            drift.append(f"{prefix}.{field}")
 
 
 def find_drift(expected, observed, bff_base_url):
