@@ -150,8 +150,18 @@ refused "production from master (only the staging run or a v* tag)" api-producti
 refused "a token without the workflow claims" api-staging "$(jwt "$API:environment:staging" "$AUD" 300)"
 refused "another dashboard workflow in production" front-production \
     "$(jwt "$FRONT:environment:production" "$AUD" 300 "$(claims medlink-dashboard ci.yml refs/heads/prod push)")"
-accepted "a manual staging deploy from master" api-staging \
+refused "a manual API staging deploy from master" api-staging \
     "$(jwt "$API:environment:staging" "$AUD" 300 "$(claims api-MedLink cd.yml refs/heads/master workflow_dispatch)")"
+refused "a manual API staging deploy from the legacy main branch" api-staging \
+    "$(jwt "$API:environment:staging" "$AUD" 300 "$(claims api-MedLink cd.yml refs/heads/main workflow_dispatch)")"
+refused "a manual Dashboard staging deploy from master" front-staging \
+    "$(jwt "$FRONT:environment:staging" "$AUD" 300 "$(claims medlink-dashboard container-security.yml refs/heads/master workflow_dispatch)")"
+refused "a manual Dashboard staging deploy from the legacy main branch" front-staging \
+    "$(jwt "$FRONT:environment:staging" "$AUD" 300 "$(claims medlink-dashboard container-security.yml refs/heads/main workflow_dispatch)")"
+accepted "a manual API staging redeploy from staging" api-staging \
+    "$(jwt "$API:environment:staging" "$AUD" 300 "$(claims api-MedLink cd.yml refs/heads/staging workflow_dispatch)")"
+accepted "a manual Dashboard staging redeploy from staging" front-staging \
+    "$(jwt "$FRONT:environment:staging" "$AUD" 300 "$(claims medlink-dashboard container-security.yml refs/heads/staging workflow_dispatch)")"
 # Automatic production deploys run from the verified staging run (deploy-prod-from-staging, PR #132)
 accepted "the API production deploy from the verified staging run" api-production \
     "$(jwt "$API:environment:production" "$AUD" 300 "$(claims api-MedLink cd.yml refs/heads/staging push)")"

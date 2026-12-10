@@ -17,7 +17,7 @@ Everything Vault holds for MedLink is configured from `vault/` in this repositor
 
 | GitHub role | Claim `sub` (old or immutable form) | Claim `workflow_ref` (workflow file) and `ref` | Policy | Can do |
 |---|---|---|---|---|
-| `api-staging` | `repo:assali-mohamed-ali/api-MedLink:environment:staging` or `repo:assali-mohamed-ali@<owner id>/api-MedLink@<repo id>:environment:staging` | `cd.yml` on `refs/heads/staging`, `master` or `main` | `medlink-staging-api` | read `medlink/staging/api` |
+| `api-staging` | `repo:assali-mohamed-ali/api-MedLink:environment:staging` or `repo:assali-mohamed-ali@<owner id>/api-MedLink@<repo id>:environment:staging` | `cd.yml` on `refs/heads/staging` | `medlink-staging-api` | read `medlink/staging/api` |
 | `api-production` | `repo:assali-mohamed-ali/api-MedLink:environment:production` or the immutable form | `cd.yml` on `refs/heads/staging` (automatic deploy from the verified staging run) or `refs/tags/v*` | `medlink-prod-api` | read `medlink/prod/api` |
 | `front-staging` | `repo:assali-mohamed-ali/medlink-dashboard:environment:staging` or `repo:assali-mohamed-ali@<owner id>/medlink-dashboard@<repo id>:environment:staging` | `container-security.yml` on `staging`, `master` or `main` | `medlink-staging-front` | read `medlink/staging/front` |
 | `front-production` | `repo:assali-mohamed-ali/medlink-dashboard:environment:production` or the immutable form | `container-security.yml` on `refs/heads/staging` (from the verified staging run), `refs/heads/prod` or `refs/tags/v*` | `medlink-prod-front` | read `medlink/prod/front` |
