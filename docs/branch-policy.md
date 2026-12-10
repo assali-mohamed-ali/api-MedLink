@@ -15,3 +15,7 @@ secrets or write permissions. A repository administrator must add the check to t
 existing rules for each protected target after the workflow reaches that target and
 has reported a check. Keep existing requirements. Validate the rules using an allowed
 promotion PR and a disallowed development PR without merging either.
+
+The metadata check evaluates branch names and repository identity. Enable strict
+required status checks on `master` so development heads must integrate its current
+tip and pass CI before merging. Keep that setting in the protected-branch ruleset.
