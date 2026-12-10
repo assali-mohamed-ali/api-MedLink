@@ -69,13 +69,14 @@ public class AccountOperationStore {
 
     /**
      * Takes this operation for {@code leaseSeconds}, with a new token, and counts the try. Empty when it is no longer
-     * pending or when another run holds it (its lease has not ended).
+     * pending, when its next attempt is not due, or when another run still holds its lease.
      */
     public Optional<AccountOperation> lease(UUID id, Instant now, long leaseSeconds) {
         return db.sql("""
                         UPDATE account_operations SET locked_until = :until, attempts = attempts + 1,
                                                       lease_token = :token
-                        WHERE id = :id AND status = 'PENDING' AND (locked_until IS NULL OR locked_until < :now)
+                        WHERE id = :id AND status = 'PENDING' AND next_attempt_at <= :now
+                          AND (locked_until IS NULL OR locked_until < :now)
                         RETURNING\s""" + COLUMNS)
                 .param("id", id, Types.OTHER)
                 .param("token", UUID.randomUUID(), Types.OTHER)
