@@ -1,7 +1,7 @@
 name: AI Contribution Disclosure
 
 on:
-  pull_request:
+  pull_request_target:
     types:
       - opened
       - edited
@@ -23,13 +23,13 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
 
       - name: Test the disclosure validator
         run: node --test .github/scripts/validate-ai-disclosure.test.mjs
 
-      # The validator is tested above and runs against the body of this PR.
-      # It fails when exactly one usage choice is not selected, when AI use has
-      # no human review acknowledgment, or when a declaration is contradictory.
       - name: Validate the AI disclosure in the PR description
         env:
           PR_BODY: ${{ github.event.pull_request.body }}

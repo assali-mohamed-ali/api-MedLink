@@ -52,3 +52,8 @@ pre-commit run --all-files
 ```
 
 See the [branch and release policy](docs/branch-policy.md) for PR targets and promotions.
+The AI disclosure check runs the target branch's policy with read-only
+permissions. Commit author metadata and generic signature validity do not
+establish approved signing provenance. Every pull request, including automated
+dependency updates, follows the ordinary disclosure path. A contributor must
+complete the human acknowledgment for AI-assisted work.
