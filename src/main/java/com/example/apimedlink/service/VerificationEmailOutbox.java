@@ -1,6 +1,5 @@
 package com.example.apimedlink.service;
 
-import com.example.apimedlink.exception.ApiException;
 import com.example.apimedlink.model.EmailToken.Purpose;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.nio.ByteBuffer;
@@ -134,9 +133,7 @@ public class VerificationEmailOutbox {
             finish(delivery.id(), "FAILED", now);
             return true;
         }
-        try {
-            tokens.requireValid(message.token(), Purpose.VERIFY_EMAIL, delivery.user());
-        } catch (ApiException obsolete) {
+        if (!tokens.isValid(message.token(), Purpose.VERIFY_EMAIL, delivery.user(), now)) {
             finish(delivery.id(), "EXPIRED", now);
             return true;
         }
