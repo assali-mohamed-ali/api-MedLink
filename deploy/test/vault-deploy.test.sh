@@ -45,7 +45,7 @@ for TEST_CASE in forbidden outage invalid-login missing malformed revoked; do
     echo "Vault failure unexpectedly allowed deployment: $TEST_CASE" >&2
     exit 1
   fi
-  rg -q 'Deployment stopped before contacting the server' "$temp_dir/result"
+  grep -q 'Deployment stopped before contacting the server' "$temp_dir/result"
   test ! -e "$temp_dir/secrets.json"
   test ! -e "$temp_dir/deploy.env"
   test ! -e "$temp_dir/backup.env"
