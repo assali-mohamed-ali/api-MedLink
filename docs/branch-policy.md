@@ -10,12 +10,14 @@ and approval. Keep the production deployment hold in place until those requireme
 are satisfied. The legacy release automation must stay disabled until a separately
 reviewed, narrowly authenticated exception exists.
 
-The `branch-policy` workflow uses trusted pull request metadata. It uses no checkout,
-secrets or write permissions. A repository administrator must add the check to the
-existing rules for each protected target after the workflow reaches that target and
-has reported a check. Keep existing requirements. Validate the rules using an allowed
-promotion PR and a disallowed development PR without merging either.
+The `branch-policy` workflow runs trusted target-branch code and uses read-only repository
+contents access. It checks branch names, same-repository promotion identity, and whether
+a development PR's head contains the current `master` commit. A failed GitHub API lookup
+blocks the check. Keep strict required status checks enabled on `master` to handle a
+branch advance after the workflow finishes.
 
-The metadata check evaluates branch names and repository identity. Enable strict
-required status checks on `master` so development heads must integrate its current
-tip and pass CI before merging. Keep that setting in the protected-branch ruleset.
+The repository administrator should validate check attribution on each target once the
+workflow reaches it. Use an allowed promotion PR and a disallowed development PR for
+`staging` and `prod`. On `master`, test both a development head containing the current
+tip and a stale one. Require the `branch-policy` check from GitHub Actions only after
+those cases report on the expected PR commits. Keep existing review and check requirements.
