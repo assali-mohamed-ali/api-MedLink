@@ -16,6 +16,8 @@ class RealmDriftTest(unittest.TestCase):
         self.observed = copy.deepcopy(self.expected)
         self.observed.pop("users")
         self.observed["defaultGroups"] = []
+        for role in self.observed["roles"]["realm"]:
+            role["composite"] = False
         for group in self.observed["groups"]:
             group.update({"clientRoles": {}, "subGroups": [], "subGroupCount": 0})
         bff = self.observed["clients"][0]
@@ -70,6 +72,11 @@ class RealmDriftTest(unittest.TestCase):
                 export["groups"][0].pop(field)
                 with self.assertRaises((KeyError, ValueError)):
                     find_drift(self.expected, export, self.origin)
+
+    def test_requires_composite_evidence_for_medlink_roles(self):
+        del self.observed["roles"]["realm"][0]["composite"]
+        with self.assertRaises(KeyError):
+            find_drift(self.expected, self.observed, self.origin)
 
     def test_accepts_explicit_child_count_and_rejects_malformed_group_sections(self):
         group = self.observed["groups"][0]

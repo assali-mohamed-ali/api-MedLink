@@ -50,7 +50,13 @@ def find_drift(expected, observed, bff_base_url):
     actual_roles = named(observed["roles"]["realm"], "name")
     for role in expected["roles"]["realm"]:
         name = role["name"]
-        if name not in actual_roles or actual_roles[name].get("composite", False):
+        if name not in actual_roles:
+            drift.append(f"roles.{name}")
+            continue
+        composite = actual_roles[name]["composite"]
+        if not isinstance(composite, bool):
+            raise ValueError("Invalid realm-role composite flag")
+        if composite:
             drift.append(f"roles.{name}")
 
     actual_groups = named(observed["groups"], "name")
