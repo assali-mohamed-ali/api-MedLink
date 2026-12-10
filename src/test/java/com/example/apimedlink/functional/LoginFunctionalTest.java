@@ -3,6 +3,7 @@ package com.example.apimedlink.functional;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.net.http.HttpResponse;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -18,6 +19,50 @@ class LoginFunctionalTest extends FunctionalTestBase {
     final KeycloakConsole console = new KeycloakConsole();
 
     @Test
+    void browserReplaysOnlyTwoProvenStaleWritesAfterSessionRotation() throws Exception {
+        String driver = System.getenv("MEDLINK_CSRF_BROWSER_DRIVER");
+        org.junit.jupiter.api.Assumptions.assumeTrue(driver != null && !driver.isBlank(),
+                "Set MEDLINK_CSRF_BROWSER_DRIVER to the dashboard Chromium regression");
+        String email = uniqueEmail("browser-csrf");
+        String replacement = uniqueEmail("browser-csrf-replacement");
+        console.createUser(replacement, PASSWORD);
+        console.createUser(email, PASSWORD);
+        ProcessBuilder builder = new ProcessBuilder("python3", driver, appUrl(""));
+        builder.environment().put("MEDLINK_CSRF_TEST_EMAIL", email);
+        builder.environment().put("MEDLINK_CSRF_REPLACEMENT_EMAIL", replacement);
+        builder.environment().put("MEDLINK_CSRF_TEST_PASSWORD", PASSWORD);
+        builder.redirectErrorStream(true);
+        Process browser = builder.start();
+        if (!browser.waitFor(90, java.util.concurrent.TimeUnit.SECONDS)) {
+            browser.destroyForcibly();
+            throw new AssertionError("Chromium CSRF regression timed out");
+        }
+        assertThat(browser.exitValue())
+                .as("Chromium CSRF regression, redacted status: %s", new String(browser.getInputStream().readAllBytes(),
+                        java.nio.charset.StandardCharsets.UTF_8))
+                .isZero();
+    }
+
+    @Test
+    void successfulLoginAndLogoutInvalidateTheBrowserCsrfCookie() throws Exception {
+        String email = uniqueEmail("csrf-rotation");
+        console.createUser(email, PASSWORD);
+        Browser browser = new Browser();
+        browser.call("/api/auth/csrf");
+        String anonymous = browser.cookies.value("XSRF-TOKEN");
+        assertThat(anonymous).isNotEmpty();
+
+        assertThat(browser.apiLogin(email, PASSWORD).statusCode()).isEqualTo(200);
+        assertThat(browser.cookies.value("XSRF-TOKEN")).isNull();
+        browser.call("/api/auth/csrf");
+        assertThat(browser.cookies.value("XSRF-TOKEN")).isNotEmpty().isNotEqualTo(anonymous);
+
+        assertThat(browser.logout().statusCode()).isEqualTo(204);
+        assertThat(browser.cookies.value("XSRF-TOKEN")).isNull();
+        assertThat(browser.call("/api/auth/me").statusCode()).isEqualTo(401);
+    }
+
+    @Test
     void aVerifiedPatientLogsInAndGetsASession() throws Exception {
         String email = uniqueEmail("login");
         UUID id = console.createUser(email, PASSWORD);
@@ -31,6 +76,20 @@ class LoginFunctionalTest extends FunctionalTestBase {
                 .as("only our three roles, not Keycloak's built-in ones")
                 .contains("\"roles\":[\"PATIENT\"]");
         assertThat(browser.call("/api/users/_health").statusCode()).as("the session works").isEqualTo(200);
+    }
+
+    @Test
+    void anAccountWithoutAnApplicationRoleLeavesNoSessionAnywhere() throws Exception {
+        String email = uniqueEmail("login-no-role");
+        UUID id = console.createUserInGroups(email, PASSWORD, List.of());
+        Browser browser = new Browser();
+
+        HttpResponse<String> response = browser.apiLogin(email, PASSWORD);
+
+        assertThat(response.statusCode()).isEqualTo(403);
+        assertThat(Browser.json(response).get("code")).isEqualTo("ACCOUNT_SETUP_INCOMPLETE");
+        assertThat(browser.call("/api/auth/me").statusCode()).isEqualTo(401);
+        assertThat(console.sessions(id)).isEmpty();
     }
 
     @Test
@@ -139,6 +198,7 @@ class LoginFunctionalTest extends FunctionalTestBase {
                 "/api/auth/login", "{\"email\":\"" + email + "\",\"password\":\"" + PASSWORD + "\"}", false);
 
         assertThat(response.statusCode()).isEqualTo(403);
+        assertThat(Browser.json(response).get("code")).isEqualTo("FORBIDDEN");
         assertThat(browser.call("/api/users/_health").statusCode()).as("no session").isEqualTo(401);
     }
 
