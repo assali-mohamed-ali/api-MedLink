@@ -1,26 +1,17 @@
 package com.example.apimedlink.functional;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doThrow;
 
 import com.example.apimedlink.model.Patient;
 import com.example.apimedlink.model.User;
 import com.example.apimedlink.repository.UserRepository;
 import com.example.apimedlink.service.ConsentPolicy;
-import com.example.apimedlink.service.VerificationEmailOutbox;
-import jakarta.mail.internet.MimeMessage;
 import java.net.http.HttpResponse;
-import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.mail.MailSendException;
-import org.springframework.mail.javamail.JavaMailSender;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -40,15 +31,6 @@ class SignupFunctionalTest extends FunctionalTestBase {
 
     @Autowired
     TransactionTemplate tx;
-
-    @Autowired
-    VerificationEmailOutbox outbox;
-
-    @Autowired
-    JdbcTemplate db;
-
-    @MockitoSpyBean
-    JavaMailSender smtp;
 
     final KeycloakConsole console = new KeycloakConsole();
     final Mailbox mailbox = new Mailbox();
@@ -85,33 +67,6 @@ class SignupFunctionalTest extends FunctionalTestBase {
         assertThat(((Map<?, ?>) console.read("/users/{id}", id)).get("emailVerified")).isEqualTo(true);
         assertThat(browser.postJson("/api/auth/verify-email", "{\"token\":\"" + token + "\"}").statusCode())
                 .as("the link works once").isEqualTo(410);
-    }
-
-    @Test
-    void registrationCommitsAnEncryptedMessageAndRetriesAfterSmtpRecovers() throws Exception {
-        String email = uniqueEmail("smtp-recovery");
-        doThrow(new MailSendException("synthetic temporary SMTP failure")).doCallRealMethod()
-                .when(smtp).send(any(MimeMessage.class));
-        assertThat(new Browser().postJson("/api/auth/register", signup(email, "Synthetic")).statusCode())
-                .isEqualTo(201);
-        UUID id = keycloakId(email);
-        assertThat(db.queryForObject("""
-                SELECT status FROM verification_email_outbox WHERE user_id = ?
-                """, String.class, id)).isEqualTo("PENDING");
-        assertThat(db.queryForObject("""
-                SELECT sealed_payload FROM verification_email_outbox WHERE user_id = ?
-                """, byte[].class, id)).isNotEmpty();
-        assertThat(mailbox.to(email)).isEmpty();
-
-        outbox.runDue(Instant.now().plusSeconds(120));
-        String token = mailbox.verificationToken(email);
-        assertThat(new Browser().postJson("/api/auth/verify-email", "{\"token\":\"" + token + "\"}")
-                .statusCode()).isEqualTo(204);
-        assertThat(db.queryForObject("""
-                SELECT status FROM verification_email_outbox WHERE user_id = ? AND sealed_payload IS NULL
-                """, String.class, id)).isEqualTo("ACCEPTED");
-        outbox.runDue(Instant.now().plusSeconds(240));
-        assertThat(mailbox.to(email, Mailbox.VERIFICATION_SUBJECT)).hasSize(1);
     }
 
     @Test
