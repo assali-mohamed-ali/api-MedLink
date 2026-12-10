@@ -11,7 +11,6 @@ on:
 
 permissions:
   contents: read
-  pull-requests: read
 
 concurrency:
   group: ai-disclosure-${{ github.event.pull_request.number }}
@@ -29,9 +28,9 @@ jobs:
           persist-credentials: false
 
       - name: Test the disclosure validator
-        run: node --test .github/scripts/validate-ai-disclosure.test.mjs .github/scripts/check-pr-ai-policy.test.mjs
+        run: node --test .github/scripts/validate-ai-disclosure.test.mjs
 
-      - name: Verify disclosure or signed Dependabot provenance
+      - name: Validate the AI disclosure in the PR description
         env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node .github/scripts/check-pr-ai-policy.mjs
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: node .github/scripts/validate-ai-disclosure.mjs
