@@ -5,9 +5,11 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 
 import com.example.apimedlink.TestcontainersConfiguration;
+import com.example.apimedlink.model.EmailToken.Purpose;
 import com.example.apimedlink.model.Patient;
 import com.example.apimedlink.repository.UserRepository;
 import com.example.apimedlink.service.ConsentPolicy;
+import com.example.apimedlink.service.EmailTokenService;
 import com.example.apimedlink.service.EmailVerificationService;
 import com.example.apimedlink.service.RegistrationService;
 import com.example.apimedlink.service.VerificationEmailOutbox;
@@ -45,6 +47,9 @@ class VerificationOutboxFunctionalTest {
     VerificationEmailOutbox outbox;
 
     @Autowired
+    EmailTokenService tokens;
+
+    @Autowired
     UserRepository users;
 
     @Autowired
@@ -60,12 +65,7 @@ class VerificationOutboxFunctionalTest {
 
         doThrow(new MailSendException("synthetic temporary SMTP failure")).doCallRealMethod()
                 .when(smtp).send(any(MimeMessage.class));
-        var profile = new Patient("Synthetic", "Patient", LocalDate.of(1990, 4, 12), null, null);
-        profile.setConsentVersion(ConsentPolicy.CURRENT_VERSION);
-        profile.setConsentedAt(Instant.now());
-        registrations.register(email, SignupFunctionalTest.PASSWORD, profile);
-
-        UUID id = users.findByEmail(email).orElseThrow().getId();
+        UUID id = register(email);
         assertThat(db.queryForObject("""
                 SELECT status FROM verification_email_outbox WHERE user_id = ?
                 """, String.class, id)).isEqualTo("PENDING");
@@ -81,5 +81,29 @@ class VerificationOutboxFunctionalTest {
                 """, String.class, id)).isEqualTo("ACCEPTED");
         outbox.runDue(Instant.now().plusSeconds(240));
         assertThat(mailbox.to(email, FunctionalTestBase.Mailbox.VERIFICATION_SUBJECT)).hasSize(1);
+    }
+
+    @Test
+    void aCancelledLinkIsRetiredWithoutRollingBackTheWorkerOrSendingAnObsoleteMessage() throws Exception {
+        String email = "smtp-obsolete-" + UUID.randomUUID() + "@example.com";
+        doThrow(new MailSendException("synthetic temporary SMTP failure")).doCallRealMethod()
+                .when(smtp).send(any(MimeMessage.class));
+        UUID id = register(email);
+        tokens.cancelUnused(id, Purpose.VERIFY_EMAIL);
+
+        outbox.runDue(Instant.now().plusSeconds(120));
+
+        assertThat(db.queryForObject("""
+                SELECT status FROM verification_email_outbox WHERE user_id = ? AND sealed_payload IS NULL
+                """, String.class, id)).isEqualTo("EXPIRED");
+        assertThat(new FunctionalTestBase.Mailbox().to(email)).isEmpty();
+    }
+
+    private UUID register(String email) {
+        var profile = new Patient("Synthetic", "Patient", LocalDate.of(1990, 4, 12), null, null);
+        profile.setConsentVersion(ConsentPolicy.CURRENT_VERSION);
+        profile.setConsentedAt(Instant.now());
+        registrations.register(email, SignupFunctionalTest.PASSWORD, profile);
+        return users.findByEmail(email).orElseThrow().getId();
     }
 }
