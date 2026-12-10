@@ -13,7 +13,6 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
-import org.springframework.mail.MailException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -27,7 +26,7 @@ public class EmailVerificationService {
     private final EmailTokenService tokens;
     private final KeycloakAdminService keycloak;
     private final UserRepository users;
-    private final MailService mail;
+    private final VerificationEmailOutbox outbox;
     private final MailThrottle throttle;
     private final TransactionTemplate tx;
 
@@ -35,13 +34,13 @@ public class EmailVerificationService {
             EmailTokenService tokens,
             KeycloakAdminService keycloak,
             UserRepository users,
-            MailService mail,
+            VerificationEmailOutbox outbox,
             MailThrottle throttle,
             TransactionTemplate tx) {
         this.tokens = tokens;
         this.keycloak = keycloak;
         this.users = users;
-        this.mail = mail;
+        this.outbox = outbox;
         this.throttle = throttle;
         this.tx = tx;
     }
@@ -91,19 +90,10 @@ public class EmailVerificationService {
         if (account.emailVerified()) {
             return;
         }
-        String token = tx.execute(status -> {
+        tx.executeWithoutResult(status -> {
             tokens.cancelUnused(id, Purpose.VERIFY_EMAIL);
-            return tokens.issue(id, Purpose.VERIFY_EMAIL);
+            String token = tokens.issue(id, Purpose.VERIFY_EMAIL);
+            outbox.enqueue(id, account.email(), account.firstName(), token);
         });
-        sendVerificationMail(account.email(), account.firstName(), token);
-    }
-
-    /** A mail failure is only logged: the user can ask for a new link. */
-    void sendVerificationMail(String email, String firstName, String token) {
-        try {
-            mail.sendEmailVerification(email, firstName, token);
-        } catch (MailException e) {
-            log.warn("Verification mail could not be sent ({})", e.getClass().getSimpleName());
-        }
     }
 }

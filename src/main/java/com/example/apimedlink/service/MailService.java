@@ -49,6 +49,10 @@ public class MailService {
 
     /** Throws {@link org.springframework.mail.MailException} when the mail cannot be sent. */
     public void sendEmailVerification(String to, String firstName, String token) {
+        sendEmailVerification(to, firstName, token, null);
+    }
+
+    void sendEmailVerification(String to, String firstName, String token, String messageId) {
         String link = UriComponentsBuilder.fromUriString(frontendUrl)
                 .path("/verifier-email")
                 .queryParam("token", token)
@@ -67,7 +71,7 @@ public class MailService {
                 + "<p>Ce lien est valable 24 heures et ne peut servir qu'une fois.<br>"
                 + "Si vous n'avez pas créé de compte MedLink, ignorez ce message.</p>"
                 + "<p>L'équipe MedLink</p>";
-        send(to, "Confirmez votre adresse e-mail MedLink", text, html);
+        send(to, "Confirmez votre adresse e-mail MedLink", text, html, messageId);
     }
 
     /** US-03: the link to choose a new password. Throws like {@link #sendEmailVerification}. */
