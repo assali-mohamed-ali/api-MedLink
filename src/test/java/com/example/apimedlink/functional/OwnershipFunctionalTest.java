@@ -82,7 +82,7 @@ class OwnershipFunctionalTest extends FunctionalTestBase {
         assertThat(response.statusCode()).isEqualTo(403);
         assertThat(response.headers().firstValue("Content-Type"))
                 .hasValueSatisfying(type -> assertThat(type).startsWith("application/json"));
-        assertThat(response.body()).contains("\"status\":403", "\"code\":\"CSRF_REJECTED\"");
+        assertThat(response.body()).contains("\"status\":403", "\"code\":\"FORBIDDEN\"");
     }
 
     private Browser loggedIn(String email, String password) throws Exception {

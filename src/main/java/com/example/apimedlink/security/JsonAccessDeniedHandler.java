@@ -57,9 +57,17 @@ public class JsonAccessDeniedHandler implements AccessDeniedHandler {
         response.setStatus(HttpStatus.FORBIDDEN.value());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setCharacterEncoding("UTF-8");
-        var error = refused instanceof CsrfException
-                ? ErrorBody.of(HttpStatus.FORBIDDEN, "CSRF_REJECTED", "Le jeton de sécurité a expiré.", null)
-                : ErrorBody.of(HttpStatus.FORBIDDEN, "FORBIDDEN", "Vous n'avez pas accès à cette ressource.", null);
+        java.util.Map<String, Object> error;
+        if (refused instanceof WriteContextFilter.ContextChanged) {
+            error = ErrorBody.of(HttpStatus.FORBIDDEN, "AUTH_CONTEXT_CHANGED",
+                    "La session a changé. Actualisez la page avant de réessayer.", null);
+        } else if (refused instanceof CsrfException && WriteContextFilter.matched(request)) {
+            error = ErrorBody.of(HttpStatus.FORBIDDEN, "CSRF_RETRY_SAME_CONTEXT",
+                    "Le jeton de sécurité a expiré.", null);
+        } else {
+            error = ErrorBody.of(HttpStatus.FORBIDDEN, "FORBIDDEN",
+                    "Vous n'avez pas accès à cette ressource.", null);
+        }
         response.getWriter().write(json.writeValueAsString(error));
     }
 

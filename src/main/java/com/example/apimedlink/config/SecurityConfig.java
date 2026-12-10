@@ -6,6 +6,7 @@ import com.example.apimedlink.security.JsonAuthenticationEntryPoint;
 import com.example.apimedlink.security.Roles;
 import com.example.apimedlink.security.RouteWords;
 import com.example.apimedlink.security.SessionValidityFilter;
+import com.example.apimedlink.security.WriteContextFilter;
 import com.example.apimedlink.service.AuditService;
 import jakarta.servlet.DispatcherType;
 import org.springframework.beans.factory.annotation.Value;
@@ -19,6 +20,7 @@ import org.springframework.security.oauth2.client.OAuth2AuthorizedClientManager;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
+import org.springframework.security.web.csrf.CsrfFilter;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -51,10 +53,13 @@ public class SecurityConfig {
             AuditService audit,
             RouteWords routeWords,
             SessionRevocationStore revocations,
-            CookieCsrfTokenRepository csrfTokens) throws Exception {
+            CookieCsrfTokenRepository csrfTokens,
+            @Value("${server.servlet.session.cookie.secure:false}") boolean secureCookies) throws Exception {
+        var denied = new JsonAccessDeniedHandler(json, audit, routeWords);
         http
                 .cors(Customizer.withDefaults())
                 .csrf(csrf -> csrf.spa().csrfTokenRepository(csrfTokens))
+                .addFilterBefore(new WriteContextFilter(denied, secureCookies), CsrfFilter.class)
                 .authorizeHttpRequests(auth -> auth
                         // sendError (CSRF refused, 415...) forwards to /error: keep that status, not a 401
                         .dispatcherTypeMatchers(DispatcherType.ERROR)
@@ -145,7 +150,7 @@ public class SecurityConfig {
                 .exceptionHandling(ex -> ex
                         .authenticationEntryPoint(new JsonAuthenticationEntryPoint(json))
                         // Every refusal, before or inside a controller: 403 with our JSON error, audited (MLink-59)
-                        .accessDeniedHandler(new JsonAccessDeniedHandler(json, audit, routeWords)));
+                        .accessDeniedHandler(denied));
         return http.build();
     }
 }

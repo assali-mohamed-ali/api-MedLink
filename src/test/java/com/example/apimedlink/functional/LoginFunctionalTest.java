@@ -24,9 +24,12 @@ class LoginFunctionalTest extends FunctionalTestBase {
         org.junit.jupiter.api.Assumptions.assumeTrue(driver != null && !driver.isBlank(),
                 "Set MEDLINK_CSRF_BROWSER_DRIVER to the dashboard Chromium regression");
         String email = uniqueEmail("browser-csrf");
+        String replacement = uniqueEmail("browser-csrf-replacement");
+        console.createUser(replacement, PASSWORD);
         console.createUser(email, PASSWORD);
         ProcessBuilder builder = new ProcessBuilder("python3", driver, appUrl(""));
         builder.environment().put("MEDLINK_CSRF_TEST_EMAIL", email);
+        builder.environment().put("MEDLINK_CSRF_REPLACEMENT_EMAIL", replacement);
         builder.environment().put("MEDLINK_CSRF_TEST_PASSWORD", PASSWORD);
         builder.redirectErrorStream(true);
         Process browser = builder.start();
@@ -195,7 +198,7 @@ class LoginFunctionalTest extends FunctionalTestBase {
                 "/api/auth/login", "{\"email\":\"" + email + "\",\"password\":\"" + PASSWORD + "\"}", false);
 
         assertThat(response.statusCode()).isEqualTo(403);
-        assertThat(Browser.json(response).get("code")).isEqualTo("CSRF_REJECTED");
+        assertThat(Browser.json(response).get("code")).isEqualTo("FORBIDDEN");
         assertThat(browser.call("/api/users/_health").statusCode()).as("no session").isEqualTo(401);
     }
 
