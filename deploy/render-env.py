@@ -14,9 +14,9 @@ REQUIRED = (
     "KEYCLOAK_ADMIN_PASSWORD", "KC_DEV_USERS_PASSWORD", "APP_MFA_ENCRYPTION_KEY", "APP_REPORT_ENCRYPTION_KEY",
     # Patient documents (MLink-9): their AES-256-GCM key and the host MinIO's root credentials
     "APP_DOCUMENTS_ENCRYPTION_KEY", "MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD",
+    "MAIL_PASSWORD",
 )
 BACKUP_KEY = "BACKUP_PASSPHRASE"
-OPTIONAL = ("MAIL_PASSWORD",)  # typed by a person (seed-env.sh): the API starts without it, mail does not leave
 
 
 def die(message):
@@ -56,11 +56,6 @@ def main(argv):
 
     output = [settings.rstrip("\n")]
     output += [line(key, secrets[key]) for key in REQUIRED]
-    for key in OPTIONAL:
-        if secrets.get(key):
-            output.append(line(key, secrets[key]))
-        else:
-            print(f"render-env: warning: {key} is not in Vault yet, the API cannot send mail", file=sys.stderr)
     print("\n".join(output))
 
 

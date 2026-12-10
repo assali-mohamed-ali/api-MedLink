@@ -78,20 +78,34 @@ runs:
       run: |
         set -euo pipefail
         umask 077
-        # GitHub's OIDC token for this job, valid only for this repository and GitHub environment
-        jwt="$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-          "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=medlink-vault" | jq -r .value)"
-        echo "::add-mask::$jwt"
-        token="$(jq -n --arg jwt "$jwt" --arg role "$VAULT_ROLE" '{jwt: $jwt, role: $role}' |
-          curl -fsS -X POST --data @- "$VAULT_ADDR/v1/auth/jwt-github/login" | jq -r .auth.client_token)"
-        echo "::add-mask::$token"
-        curl -fsS -H "X-Vault-Token: $token" "$VAULT_ADDR/v1/medlink/data/$VAULT_SECRET_PATH" |
-          jq .data.data > "$RUNNER_TEMP/secrets.json"
-        curl -fsS -X POST -H "X-Vault-Token: $token" "$VAULT_ADDR/v1/auth/token/revoke-self" > /dev/null
+        rm -f "$RUNNER_TEMP/secrets.json" "$RUNNER_TEMP/deploy.env" "$RUNNER_TEMP/backup.env"
+        vault_read() {
+          local jwt token read_ok=1
+          # GitHub's OIDC token for this job, valid only for this repository and GitHub environment
+          jwt="$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=medlink-vault" | jq -er '.value | select(type == "string" and length > 0)')" || return 1
+          [ -n "$jwt" ] || return 1
+          echo "::add-mask::$jwt"
+          token="$(jq -n --arg jwt "$jwt" --arg role "$VAULT_ROLE" '{jwt: $jwt, role: $role}' |
+            curl -fsS -X POST --data @- "$VAULT_ADDR/v1/auth/jwt-github/login" |
+            jq -er '.auth.client_token | select(type == "string" and length > 0)')" || return 1
+          [ -n "$token" ] || return 1
+          echo "::add-mask::$token"
+          if ! curl -fsS -H "X-Vault-Token: $token" "$VAULT_ADDR/v1/medlink/data/$VAULT_SECRET_PATH" |
+            jq -e '.data.data | select(type == "object" and length > 0)' > "$RUNNER_TEMP/secrets.json"; then
+            read_ok=0
+          fi
+          curl -fsS -X POST -H "X-Vault-Token: $token" "$VAULT_ADDR/v1/auth/token/revoke-self" > /dev/null || true
+          [ "$read_ok" -eq 1 ] && [ -s "$RUNNER_TEMP/secrets.json" ]
+        }
+        trap 'rm -f "$RUNNER_TEMP/secrets.json"' EXIT
+        if ! vault_read; then
+          echo "::error::Unable to obtain valid deployment secrets from Vault. Deployment stopped before contacting the server."
+          exit 1
+        fi
         jq -r '.[]' "$RUNNER_TEMP/secrets.json" | while IFS= read -r value; do echo "::add-mask::$value"; done
         python3 deploy/render-env.py env "$DEPLOY_SETTINGS_FILE" < "$RUNNER_TEMP/secrets.json" > "$RUNNER_TEMP/deploy.env"
         python3 deploy/render-env.py backup < "$RUNNER_TEMP/secrets.json" > "$RUNNER_TEMP/backup.env"
-        rm -f "$RUNNER_TEMP/secrets.json"
         printf "APP_IMAGE='%s'\n" "$DEPLOY_IMAGE" >> "$RUNNER_TEMP/deploy.env"
 
     - name: Configure SSH
@@ -105,6 +119,24 @@ runs:
         chmod 600 "$HOME/.ssh/deploy_key"
         printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
         chmod 644 "$HOME/.ssh/known_hosts"
+
+    - name: Verify candidate SMTP settings on the deployment network
+      shell: bash
+      env:
+        DEPLOY_HOST: ${{ inputs.host }}
+        DEPLOY_USER: ${{ inputs.user }}
+      run: |
+        set -euo pipefail
+        SSH_OPTS=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -i "$HOME/.ssh/deploy_key")
+        tar -cf - -C "$PWD/deploy" smtp_preflight.py -C "$RUNNER_TEMP" deploy.env |
+          ssh "${SSH_OPTS[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '
+            set -eu
+            umask 077
+            preflight_dir="$(mktemp -d)"
+            trap "rm -rf \"$preflight_dir\"" EXIT
+            tar -xf - -C "$preflight_dir"
+            python3 "$preflight_dir/smtp_preflight.py" --env-file "$preflight_dir/deploy.env"
+          '
 
     - name: Copy the compose files, realm, database scripts and environment files
       shell: bash
@@ -125,6 +157,7 @@ runs:
         scp -q "${SSH_OPTS[@]}" keycloak/realm-medlink.json "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/keycloak/realm-medlink.json"
         scp -q "${SSH_OPTS[@]}" monitoring/prometheus/prometheus.yml "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/monitoring/prometheus/prometheus.yml"
         scp -q "${SSH_OPTS[@]}" monitoring/alerts/alert-rules.yml "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/monitoring/alerts/alert-rules.yml"
+
         ssh "${SSH_OPTS[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "umask 077; cat > '$DEPLOY_PATH/.env'" < "$RUNNER_TEMP/deploy.env"
         ssh "${SSH_OPTS[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "umask 077; cat > '$DEPLOY_PATH/.backup.env'" < "$RUNNER_TEMP/backup.env"
         ssh "${SSH_OPTS[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "chmod 600 '$DEPLOY_PATH/.env' '$DEPLOY_PATH/.backup.env'"
@@ -143,6 +176,7 @@ runs:
           "docker login ghcr.io -u '$GHCR_USER' --password-stdin"
 
     - name: Pull and roll out the API container
+      id: rollout
       shell: bash
       env:
         DEPLOY_HOST: ${{ inputs.host }}
@@ -203,7 +237,7 @@ runs:
         exit 1
 
     - name: Show the API logs on failure
-      if: failure()
+      if: failure() && (steps.rollout.outcome == 'success' || steps.rollout.outcome == 'failure')
       shell: bash
       env:
         DEPLOY_HOST: ${{ inputs.host }}
