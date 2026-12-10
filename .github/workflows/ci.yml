@@ -60,6 +60,9 @@ jobs:
       - name: Verify Vault deployment failure handling
         run: bash deploy/test/vault-deploy.test.sh
 
+      - name: Test deployment configuration activation and recovery
+        run: bash deploy/test/install-compose-config.test.sh
+
       - name: Test SMTP preflight
         run: PYTHONPATH=deploy python3 -B -m unittest discover -s deploy/test -p test_smtp_preflight.py
 
