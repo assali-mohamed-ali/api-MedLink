@@ -122,3 +122,48 @@ jobs:
           path: target/site/jacoco/
           if-no-files-found: warn
           retention-days: 7
+
+  browser-csrf-rotation:
+    name: Browser CSRF rotation against Keycloak and PostgreSQL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      # Pair this API revision with the reviewed dashboard client and browser driver.
+      - uses: actions/checkout@v7
+        with:
+          repository: assali-mohamed-ali/medlink-dashboard
+          ref: db9e44308ca5604e6097168b391416e8b1888360
+          path: paired-dashboard
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: paired-dashboard
+
+      - uses: actions/setup-java@v6
+        with:
+          java-version: '17'
+          distribution: temurin
+          cache: maven
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install Chromium
+        run: |
+          python -m pip install --disable-pip-version-check playwright==1.57.0
+          python -m playwright install --with-deps chromium
+
+      - name: Run the paired browser regression
+        env:
+          MEDLINK_CSRF_BROWSER_DRIVER: ${{ github.workspace }}/paired-dashboard/scripts/ci/csrf-rotation-browser.py
+        run: ./mvnw -B --no-transfer-progress '-Dtest=LoginFunctionalTest#browserReplaysOnlyTwoProvenStaleWritesAfterSessionRotation' test
