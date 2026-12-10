@@ -132,10 +132,8 @@ public class DocumentService {
         String storageKey = storageKey(patientId, documentId);
 
         AtomicBoolean rollbackCleanupRegistered = new AtomicBoolean(false);
-        boolean stored = false;
         try {
             storage.store(storageKey, encrypted.bytes());
-            stored = true;
             PatientDocument saved = transactions.execute(status -> {
                 registerRollbackDelete(storageKey, rollbackCleanupRegistered);
                 PatientDocument document = new PatientDocument(
@@ -160,7 +158,8 @@ public class DocumentService {
             });
             return saved;
         } catch (RuntimeException failure) {
-            if (stored && !rollbackCleanupRegistered.get()) {
+            // The store can commit the PUT before the client sees a response.
+            if (!rollbackCleanupRegistered.get()) {
                 deleteQuietly(storageKey);
             }
             throw failure;

@@ -172,7 +172,8 @@ class PatientDocumentFailureIntegrationTest {
     @Test
     void anObjectLargerThanTheMaximumEncryptedPayloadIsRejectedByStorage() {
         PatientDocument document = documents.upload(patientId, "Compte rendu", file());
-        byte[] oversized = new byte[Math.toIntExact(DocumentProperties.MAX_FILE_SIZE.toBytes()) + 30];
+        byte[] oversized = new byte[Math.toIntExact(DocumentProperties.MAX_FILE_SIZE.toBytes()
+                + AesDocumentCipher.PAYLOAD_OVERHEAD_BYTES + 1)];
         storage.store(document.getStorageKey(), oversized);
 
         assertThatThrownBy(() -> storage.load(document.getStorageKey()))
