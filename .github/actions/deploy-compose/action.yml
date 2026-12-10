@@ -108,10 +108,6 @@ runs:
         python3 deploy/render-env.py backup < "$RUNNER_TEMP/secrets.json" > "$RUNNER_TEMP/backup.env"
         printf "APP_IMAGE='%s'\n" "$DEPLOY_IMAGE" >> "$RUNNER_TEMP/deploy.env"
 
-    - name: Verify candidate SMTP settings before copying deployment files
-      shell: bash
-      run: python3 deploy/smtp_preflight.py --env-file "$RUNNER_TEMP/deploy.env"
-
     - name: Configure SSH
       shell: bash
       env:
@@ -123,6 +119,24 @@ runs:
         chmod 600 "$HOME/.ssh/deploy_key"
         printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
         chmod 644 "$HOME/.ssh/known_hosts"
+
+    - name: Verify candidate SMTP settings on the deployment network
+      shell: bash
+      env:
+        DEPLOY_HOST: ${{ inputs.host }}
+        DEPLOY_USER: ${{ inputs.user }}
+      run: |
+        set -euo pipefail
+        SSH_OPTS=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -i "$HOME/.ssh/deploy_key")
+        tar -cf - -C "$PWD/deploy" smtp_preflight.py -C "$RUNNER_TEMP" deploy.env |
+          ssh "${SSH_OPTS[@]}" "$DEPLOY_USER@$DEPLOY_HOST" '
+            set -eu
+            umask 077
+            preflight_dir="$(mktemp -d)"
+            trap "rm -rf \"$preflight_dir\"" EXIT
+            tar -xf - -C "$preflight_dir"
+            python3 "$preflight_dir/smtp_preflight.py" --env-file "$preflight_dir/deploy.env"
+          '
 
     - name: Copy the compose files, realm, database scripts and environment files
       shell: bash

@@ -9,11 +9,9 @@ timeouts. It emits a status code and leaves server responses and credentials pri
 python3 deploy/smtp_preflight.py --env-file /private/path/candidate.env
 ```
 
-Run this before writing deployment files or restarting the service. If using a
-server-held fallback environment, run it on the deployment host against the
-existing private `.env` before applying an image change. Validate the proposed
-configuration with `docker compose config -q` from the deployment directory.
-A preflight failure leaves the existing app and environment in service.
+The deploy action runs this on the deployment host using a private temporary
+directory before copying live configuration. It uses freshly rendered Vault
+settings. A preflight failure leaves the existing app and environment in service.
 
 For staging delivery acceptance, have the staging operator configure
 `MEDLINK_SMTP_PROBE_TO` with an approved synthetic mailbox in that private file.

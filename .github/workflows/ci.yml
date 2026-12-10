@@ -49,6 +49,9 @@ jobs:
       - name: Verify Vault deployment failure handling
         run: bash deploy/test/vault-deploy.test.sh
 
+      - name: Test SMTP preflight
+        run: PYTHONPATH=deploy python3 -B -m unittest discover -s deploy/test -p test_smtp_preflight.py
+
       - name: Test the cross-repository staging gate
         run: bash .github/scripts/test/wait-for-staging.test.sh
 

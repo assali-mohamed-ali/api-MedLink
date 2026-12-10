@@ -94,10 +94,10 @@ echo 'APP_IMAGE=example/api@sha256:0000' >> "$WORK/compose.env"
 sed '/^MAIL_PASSWORD=/d' "$WORK/compose.env" > "$WORK/no-mail-compose.env"
 if (cd "$ROOT" && unset MAIL_PASSWORD && docker compose --env-file "$(host_path "$WORK/no-mail-compose.env")" \
     -f docker-compose.yml -f deploy/docker-compose.server.yml config -q) > /dev/null 2> "$WORK/no-mail-compose.err"; then
-    fail "server fallback without an SMTP password was accepted"
+    fail "server Compose configuration without an SMTP password was accepted"
 else
     grep -q 'MAIL_PASSWORD' "$WORK/no-mail-compose.err" &&
-        pass "server fallback requires an SMTP password" || fail "expected a configuration error naming MAIL_PASSWORD"
+        pass "server Compose configuration requires an SMTP password" || fail "expected a configuration error naming MAIL_PASSWORD"
 fi
 [ "$(grep -c 'published:' "$WORK/config.yml")" = 1 ] && pass "only the API publishes a port" || fail "published ports: $(grep -c 'published:' "$WORK/config.yml")"
 grep -q 'host_ip: 127.0.0.1' "$WORK/config.yml" && pass "the API port is bound to the configured address" || fail "API port not bound"
