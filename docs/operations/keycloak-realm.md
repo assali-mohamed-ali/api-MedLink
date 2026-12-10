@@ -15,6 +15,13 @@ python3 keycloak/check_realm_drift.py /path/to/private-realm-export.json \
 
 If the partial export omits `defaultGroups`, capture the private `GET /admin/realms/medlink/default-groups` response during the same readback. An explicit empty array proves there are no default groups. Missing, malformed or conflicting evidence returns exit 2.
 
+Every required group needs explicit subgroup evidence (`subGroups` or
+`subGroupCount`) and a `clientRoles` mapping. If the partial export omits those
+fields, obtain the child count or list from the private group readback and derive
+the client-role mapping from that group's private role-mappings response.
+Use an empty object only when the readback confirms there are no client mappings.
+An omitted section makes the result unverifiable.
+
 Use the approved production BFF origin for production. Exit 0 means the selected contract matches. Exit 1
 returns the fields that differ. Exit 2 means the input could not be verified. The output contains only
 baseline field identifiers and the result. It never includes observed values or stored credentials.

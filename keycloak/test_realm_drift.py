@@ -16,6 +16,8 @@ class RealmDriftTest(unittest.TestCase):
         self.observed = copy.deepcopy(self.expected)
         self.observed.pop("users")
         self.observed["defaultGroups"] = []
+        for group in self.observed["groups"]:
+            group.update({"clientRoles": {}, "subGroups": [], "subGroupCount": 0})
         bff = self.observed["clients"][0]
         bff["rootUrl"] = self.origin
         bff["redirectUris"] = [self.origin + "/login/oauth2/code/keycloak"]
@@ -59,6 +61,27 @@ class RealmDriftTest(unittest.TestCase):
         self.assertIn("groups.administrative-staff.subGroups", fields)
         self.assertIn("groups.practitioners.realmRoles", fields)
         self.assertEqual(2, len([field for field in fields if field.startswith("roles.")]))
+
+    def test_requires_explicit_group_mapping_and_subgroup_evidence(self):
+        for field in ("clientRoles", "subGroups"):
+            with self.subTest(field=field):
+                export = copy.deepcopy(self.observed)
+                export["groups"][0].pop("subGroupCount")
+                export["groups"][0].pop(field)
+                with self.assertRaises((KeyError, ValueError)):
+                    find_drift(self.expected, export, self.origin)
+
+    def test_accepts_explicit_child_count_and_rejects_malformed_group_sections(self):
+        group = self.observed["groups"][0]
+        del group["subGroups"]
+        self.assertEqual([], find_drift(self.expected, self.observed, self.origin))
+        for field, invalid in (("subGroupCount", False), ("subGroupCount", -1),
+                               ("clientRoles", []), ("clientRoles", {"synthetic": None})):
+            with self.subTest(field=field, invalid=invalid):
+                export = copy.deepcopy(self.observed)
+                export["groups"][0][field] = invalid
+                with self.assertRaises(ValueError):
+                    find_drift(self.expected, export, self.origin)
 
     def test_cli_reports_paths_without_exported_values(self):
         self.observed["passwordPolicy"] = "synthetic-unexpected-value"

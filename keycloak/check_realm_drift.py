@@ -56,14 +56,26 @@ def find_drift(expected, observed, bff_base_url):
     actual_groups = named(observed["groups"], "name")
     for group in expected["groups"]:
         name = group["name"]
-        actual = actual_groups.get(name, {})
+        if name not in actual_groups:
+            drift.append(f"groups.{name}")
+            continue
+        actual = actual_groups[name]
         if "realmRoles" not in actual or sorted(string_list(actual["realmRoles"])) != sorted(group["realmRoles"]):
             drift.append(f"groups.{name}.realmRoles")
-        children = actual.get("subGroups", [])
-        named(children, "name")
-        if children or actual.get("subGroupCount", 0) != 0:
+        if "subGroups" not in actual and "subGroupCount" not in actual:
+            raise ValueError("Subgroup evidence is missing")
+        count = actual.get("subGroupCount", 0)
+        if type(count) is not int or count < 0:
+            raise ValueError("Invalid subgroup count")
+        children = named(actual.get("subGroups", []), "name")
+        if children or count:
             drift.append(f"groups.{name}.subGroups")
-        if string_list(actual.get("clientRoles", {}).get("realm-management", [])):
+        client_roles = actual["clientRoles"]
+        if not isinstance(client_roles, dict):
+            raise ValueError("Invalid group client-role mappings")
+        for roles in client_roles.values():
+            string_list(roles)
+        if client_roles.get("realm-management"):
             drift.append(f"groups.{name}.realm-management")
 
     actual_clients = named(observed["clients"], "clientId")
