@@ -21,6 +21,8 @@ import org.slf4j.LoggerFactory;
 public class MinioDocumentStorage implements DocumentStorage {
 
     private static final Logger log = LoggerFactory.getLogger(MinioDocumentStorage.class);
+    private static final int MAX_ENCRYPTED_BYTES = Math.toIntExact(
+            DocumentProperties.MAX_FILE_SIZE.toBytes() + AesDocumentCipher.PAYLOAD_OVERHEAD_BYTES);
     private static final String NO_SUCH_KEY = "NoSuchKey";
     private static final String NO_SUCH_OBJECT = "NoSuchObject";
     private static final String BUCKET_ALREADY_EXISTS = "BucketAlreadyExists";
@@ -63,7 +65,17 @@ public class MinioDocumentStorage implements DocumentStorage {
                 .bucket(bucket)
                 .object(key)
                 .build())) {
-            return response.readAllBytes();
+            String contentLength = response.headers().get("Content-Length");
+            if (contentLength != null && Long.parseLong(contentLength) > MAX_ENCRYPTED_BYTES) {
+                throw new StorageException("Le document dépasse la taille maximale.");
+            }
+            byte[] payload = response.readNBytes(MAX_ENCRYPTED_BYTES + 1);
+            if (payload.length > MAX_ENCRYPTED_BYTES) {
+                throw new StorageException("Le document dépasse la taille maximale.");
+            }
+            return payload;
+        } catch (StorageException failure) {
+            throw failure;
         } catch (Exception failure) {
             log.error("MinIO get failed for object {}", key);
             throw new StorageException("Le document est indisponible.", failure);

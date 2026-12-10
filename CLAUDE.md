@@ -132,19 +132,9 @@ classes (see README §7). Use only APIs of these versions.
 - Before any work, check the worktree: clean status, in sync with the remote, no unknown
   stash, no local branch ahead of its remote or tracking a gone one
   (`docs/sprints/sprint-2/README.md` step 3). Stop and report if one fails.
-- Never commit directly on `master`, `staging`, or `prod`. Product work goes on its epic branch (`epic/MLink-<n>`, see
-  "Epic branches"). Outside an epic, after the release-pipeline migration, branch from `staging`: `fix/<slug>`,
-  `core/<slug>`, `docs/<slug>`, or `chore/<slug>`. Workflow/bootstrap
-  changes may first PR to `master`; keep repository variable `ENABLE_AUTO_PROMOTION` false until the branch-baseline migration is reviewed.
-- Per task: a red test commit, then its green code commit; message prefixed `feat:`, `fix:`, `docs:`, `chore:`, `refactor:`,
-  `test:`; mention the YouTrack id (`MLink-79`) in the body.
-- Product PRs target `staging` after migration; workflow/bootstrap changes may target `master`. Fill the template honestly
-  and disclose AI use. Promotion from `staging` to `prod` and release-version PRs are automated but blocked by failing checks.
-- Use the intended PR base: product changes → `staging`; workflow/bootstrap changes during migration → `master`.
-  Don't stack feature PRs on one another. The promotion PR is specifically `staging` → `prod` and must wait for checks.
-- `master` is currently protected (ruleset `mamnou333`): code-owner review (@assali-mohamed-ali), CodeQL, and merge commits.
-  Configure PR/check-required rules on `staging` and `prod` during migration. With this PAT-based automation, don't require
-  reviewers on those branches or on the production environment: that would block promotion and release-version sync PRs. Keep
-  all CI/security checks required. If reviewer gates must stay enforced, use a GitHub App with narrow ruleset bypass for only
-  automation PRs. Automatic production deployment uses the verified staging digest after both repositories' staging
-  gates; the legacy tag path remains available behind `AUTO_DEPLOY_PROD=false`.
+- Branch ordinary work and shared epics from current `master` and open PRs to `master`.
+- Promotions use same-repository PRs from `master` to `staging`, then from `staging` to `prod`.
+- Preserve protected-branch rules, code-owner review, tests and truthful AI disclosure.
+- Keep production deployment on hold until an exact release pair passes staging acceptance and is approved.
+
+See the [branch and release policy](docs/branch-policy.md) for PR targets and promotions.

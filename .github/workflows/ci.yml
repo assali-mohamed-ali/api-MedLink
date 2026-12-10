@@ -20,6 +20,17 @@ jobs:
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@v7
+      - name: Verify the Keycloak realm drift checker
+        run: python3 -B -m unittest discover -s keycloak -p 'test_*.py'
+      - name: Test pull request branch routing
+        run: python3 scripts/ci/test_branch_policy.py
+
+
+      - name: Test authentication and SMTP alert behavior
+        run: |
+          docker run --rm --entrypoint /bin/promtool \
+            -v "$PWD/monitoring/alerts:/alerts:ro" -w /alerts \
+            prom/prometheus:v3.15.0 test rules alert-rules.test.yml
 
       # GitHub #53: the Terraform container must match the production profile.
       - name: Check the production container configuration
@@ -41,9 +52,25 @@ jobs:
       - name: Test the server deploy files
         run: bash deploy/test/render-env.test.sh
 
+      # MLink-169: when Vault is unavailable, an image-only deploy keeps the server's .env and updates APP_IMAGE.
+      - name: Test the Vault-unavailable deploy fallback
+        run: bash deploy/test/update-app-image.test.sh
+
       # MLink-168: the cross-repository gate waits for the matching staging jobs without deadlocking.
+      - name: Verify Vault deployment failure handling
+        run: bash deploy/test/vault-deploy.test.sh
+
+      - name: Test deployment configuration activation and recovery
+        run: bash deploy/test/install-compose-config.test.sh
+
+      - name: Test SMTP preflight
+        run: PYTHONPATH=deploy python3 -B -m unittest discover -s deploy/test -p test_smtp_preflight.py
+
       - name: Test the cross-repository staging gate
         run: bash .github/scripts/test/wait-for-staging.test.sh
+
+      - name: Test the CD image attestation configuration
+        run: bash .github/scripts/test/cd-attestations.test.sh
 
       # GitHub #67: backup and restore refuse unsafe use, encrypt, never leak the passphrase (offline, real gpg).
       - name: Test the database backup and restore scripts
@@ -122,3 +149,52 @@ jobs:
           path: target/site/jacoco/
           if-no-files-found: warn
           retention-days: 7
+
+  browser-csrf-rotation:
+    name: Browser authentication against Keycloak and PostgreSQL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      # Pair this API revision with the reviewed dashboard client and browser driver.
+      - uses: actions/checkout@v7
+        with:
+          repository: assali-mohamed-ali/medlink-dashboard
+          ref: 6fb87c57d155c61199eeb77e786a3a40cfece4cb
+          path: paired-dashboard
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: paired-dashboard
+      - run: npm run build
+        working-directory: paired-dashboard
+
+      - uses: actions/setup-java@v6
+        with:
+          java-version: '17'
+          distribution: temurin
+          cache: maven
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install Chromium
+        run: |
+          python -m pip install --disable-pip-version-check playwright==1.57.0
+          python -m playwright install --with-deps chromium
+
+      - name: Run the paired browser regression
+        env:
+          MEDLINK_CSRF_BROWSER_DRIVER: ${{ github.workspace }}/paired-dashboard/scripts/ci/csrf-rotation-browser.py
+          MEDLINK_DASHBOARD_JOURNEY_DRIVER: ${{ github.workspace }}/paired-dashboard/scripts/ci/patient-auth-browser.py
+          MEDLINK_DASHBOARD_DIST: ${{ github.workspace }}/paired-dashboard/dist
+        run: ./mvnw -B --no-transfer-progress '-Dtest=LoginFunctionalTest#browserReplaysOnlyTwoProvenStaleWritesAfterSessionRotation,PatientBrowserFunctionalTest' test

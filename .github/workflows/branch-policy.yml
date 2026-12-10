@@ -1,0 +1,49 @@
+name: Branch policy
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+    branches: [master, staging, prod]
+
+permissions:
+  contents: read
+
+jobs:
+  branch-policy:
+    name: branch-policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Validate pull request source and target
+        shell: bash
+        env:
+          SOURCE_BRANCH: ${{ github.event.pull_request.head.ref }}
+          TARGET_BRANCH: ${{ github.event.pull_request.base.ref }}
+          SOURCE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          TARGET_REPOSITORY: ${{ github.event.pull_request.base.repo.full_name }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$TARGET_BRANCH:$SOURCE_BRANCH" in
+            master:feat/?*|master:fix/?*|master:core/?*|master:docs/?*|master:chore/?*|master:epic/?*|master:dependabot/?*)
+              if [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ && -n "$TARGET_REPOSITORY" ]] &&
+                 base_sha="$(gh api "repos/$TARGET_REPOSITORY/git/ref/heads/master" --jq '.object.sha')" &&
+                 [[ "$base_sha" =~ ^[0-9a-f]{40}$ ]] &&
+                 compare="$(gh api "repos/$TARGET_REPOSITORY/compare/$base_sha...$HEAD_SHA")" &&
+                 jq -e --arg base "$base_sha" '
+                   .base_commit.sha == $base and .merge_base_commit.sha == $base
+                   and (.status == "ahead" or .status == "identical")
+                 ' <<<"$compare" >/dev/null; then
+                exit 0
+              fi
+              echo "::error::Update the development branch from the current master tip and rerun the check. Missing ancestry evidence blocks the check."
+              exit 1
+              ;;
+            staging:master|prod:staging)
+              if [[ -n "$SOURCE_REPOSITORY" && "$SOURCE_REPOSITORY" == "$TARGET_REPOSITORY" ]]; then
+                exit 0
+              fi
+              ;;
+          esac
+          echo "::error::Use a development branch into master or a same-repository master-to-staging or staging-to-prod promotion."
+          exit 1

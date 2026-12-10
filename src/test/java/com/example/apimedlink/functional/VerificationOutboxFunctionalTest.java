@@ -1,0 +1,109 @@
+package com.example.apimedlink.functional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+
+import com.example.apimedlink.TestcontainersConfiguration;
+import com.example.apimedlink.model.EmailToken.Purpose;
+import com.example.apimedlink.model.Patient;
+import com.example.apimedlink.repository.UserRepository;
+import com.example.apimedlink.service.ConsentPolicy;
+import com.example.apimedlink.service.EmailTokenService;
+import com.example.apimedlink.service.EmailVerificationService;
+import com.example.apimedlink.service.RegistrationService;
+import com.example.apimedlink.service.VerificationEmailOutbox;
+import jakarta.mail.internet.MimeMessage;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mail.MailSendException;
+import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+
+@SpringBootTest
+@Import(TestcontainersConfiguration.class)
+class VerificationOutboxFunctionalTest {
+
+    @DynamicPropertySource
+    static void servicePorts(DynamicPropertyRegistry registry) {
+        FunctionalTestBase.appProperties(registry);
+    }
+
+    @Autowired
+    RegistrationService registrations;
+
+    @Autowired
+    EmailVerificationService verification;
+
+    @Autowired
+    VerificationEmailOutbox outbox;
+
+    @Autowired
+    EmailTokenService tokens;
+
+    @Autowired
+    UserRepository users;
+
+    @Autowired
+    JdbcTemplate db;
+
+    @MockitoSpyBean
+    JavaMailSender smtp;
+
+    @Test
+    void registrationCommitsAnEncryptedMessageAndRetriesAfterSmtpRecovers() throws Exception {
+        String email = "smtp-recovery-" + UUID.randomUUID() + "@example.com";
+        var mailbox = new FunctionalTestBase.Mailbox();
+
+        doThrow(new MailSendException("synthetic temporary SMTP failure")).doCallRealMethod()
+                .when(smtp).send(any(MimeMessage.class));
+        UUID id = register(email);
+        assertThat(db.queryForObject("""
+                SELECT status FROM verification_email_outbox WHERE user_id = ?
+                """, String.class, id)).isEqualTo("PENDING");
+        assertThat(db.queryForObject("""
+                SELECT sealed_payload FROM verification_email_outbox WHERE user_id = ?
+                """, byte[].class, id)).isNotEmpty();
+        assertThat(mailbox.to(email)).isEmpty();
+
+        outbox.runDue(Instant.now().plusSeconds(120));
+        verification.verify(mailbox.verificationToken(email));
+        assertThat(db.queryForObject("""
+                SELECT status FROM verification_email_outbox WHERE user_id = ? AND sealed_payload IS NULL
+                """, String.class, id)).isEqualTo("ACCEPTED");
+        outbox.runDue(Instant.now().plusSeconds(240));
+        assertThat(mailbox.to(email, FunctionalTestBase.Mailbox.VERIFICATION_SUBJECT)).hasSize(1);
+    }
+
+    @Test
+    void aCancelledLinkIsRetiredWithoutRollingBackTheWorkerOrSendingAnObsoleteMessage() throws Exception {
+        String email = "smtp-obsolete-" + UUID.randomUUID() + "@example.com";
+        doThrow(new MailSendException("synthetic temporary SMTP failure")).doCallRealMethod()
+                .when(smtp).send(any(MimeMessage.class));
+        UUID id = register(email);
+        tokens.cancelUnused(id, Purpose.VERIFY_EMAIL);
+
+        outbox.runDue(Instant.now().plusSeconds(120));
+
+        assertThat(db.queryForObject("""
+                SELECT status FROM verification_email_outbox WHERE user_id = ? AND sealed_payload IS NULL
+                """, String.class, id)).isEqualTo("EXPIRED");
+        assertThat(new FunctionalTestBase.Mailbox().to(email)).isEmpty();
+    }
+
+    private UUID register(String email) {
+        var profile = new Patient("Synthetic", "Patient", LocalDate.of(1990, 4, 12), null, null);
+        profile.setConsentVersion(ConsentPolicy.CURRENT_VERSION);
+        profile.setConsentedAt(Instant.now());
+        registrations.register(email, SignupFunctionalTest.PASSWORD, profile);
+        return users.findByEmail(email).orElseThrow().getId();
+    }
+}

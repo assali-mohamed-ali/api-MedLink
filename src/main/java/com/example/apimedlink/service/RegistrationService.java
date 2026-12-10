@@ -29,7 +29,7 @@ public class RegistrationService {
     private final UserRepository users;
     private final PatientRepository patients;
     private final EmailTokenService tokens;
-    private final EmailVerificationService verification;
+    private final VerificationEmailOutbox verification;
     private final MailService mail;
     private final MailThrottle throttle;
     private final TransactionTemplate tx;
@@ -40,7 +40,7 @@ public class RegistrationService {
             UserRepository users,
             PatientRepository patients,
             EmailTokenService tokens,
-            EmailVerificationService verification,
+            VerificationEmailOutbox verification,
             MailService mail,
             MailThrottle throttle,
             TransactionTemplate tx,
@@ -78,21 +78,20 @@ public class RegistrationService {
             warnOwner(normalized);
             return;
         }
-        String token;
         try {
             keycloak.setPassword(id, password);
-            token = tx.execute(status -> {
+            tx.executeWithoutResult(status -> {
                 profile.setId(id);
                 profile.setUsername(normalized);
                 profile.setEmail(normalized);
-                patients.save(profile); // the users row and the patients row, under the Keycloak id
-                return tokens.issue(id, Purpose.VERIFY_EMAIL);
+                patients.saveAndFlush(profile); // the users row and the patients row, under the Keycloak id
+                String token = tokens.issue(id, Purpose.VERIFY_EMAIL);
+                verification.enqueue(id, normalized, profile.getFirstName(), token);
             });
         } catch (RuntimeException e) {
             deleteKeycloakUser(id);
             throw e;
         }
-        verification.sendVerificationMail(normalized, profile.getFirstName(), token);
     }
 
     /** One warning per address per interval; a mail failure is only logged, like every mail here. */

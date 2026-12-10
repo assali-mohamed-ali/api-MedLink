@@ -1,5 +1,7 @@
 package com.example.apimedlink.service;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
 import java.time.Instant;
@@ -10,6 +12,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.mail.MailException;
 import org.springframework.mail.MailPreparationException;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
@@ -29,18 +32,27 @@ public class MailService {
     private final JavaMailSender mailSender;
     private final String from;
     private final String frontendUrl;
+    private final Counter smtpAccepted;
+    private final Counter smtpFailed;
 
     public MailService(
             JavaMailSender mailSender,
+            MeterRegistry metrics,
             @Value("${app.mail.from}") String from,
             @Value("${app.frontend-url}") String frontendUrl) {
         this.mailSender = mailSender;
         this.from = from;
         this.frontendUrl = frontendUrl;
+        smtpAccepted = metrics.counter("medlink.mail.smtp", "outcome", "accepted");
+        smtpFailed = metrics.counter("medlink.mail.smtp", "outcome", "failed");
     }
 
     /** Throws {@link org.springframework.mail.MailException} when the mail cannot be sent. */
     public void sendEmailVerification(String to, String firstName, String token) {
+        sendEmailVerification(to, firstName, token, null);
+    }
+
+    void sendEmailVerification(String to, String firstName, String token, String messageId) {
         String link = UriComponentsBuilder.fromUriString(frontendUrl)
                 .path("/verifier-email")
                 .queryParam("token", token)
@@ -59,7 +71,7 @@ public class MailService {
                 + "<p>Ce lien est valable 24 heures et ne peut servir qu'une fois.<br>"
                 + "Si vous n'avez pas créé de compte MedLink, ignorez ce message.</p>"
                 + "<p>L'équipe MedLink</p>";
-        send(to, "Confirmez votre adresse e-mail MedLink", text, html);
+        send(to, "Confirmez votre adresse e-mail MedLink", text, html, messageId);
     }
 
     /** US-03: the link to choose a new password. Throws like {@link #sendEmailVerification}. */
@@ -406,6 +418,12 @@ public class MailService {
         } catch (MessagingException e) {
             throw new MailPreparationException(e);
         }
-        mailSender.send(message);
+        try {
+            mailSender.send(message);
+            smtpAccepted.increment();
+        } catch (MailException failure) {
+            smtpFailed.increment();
+            throw failure;
+        }
     }
 }

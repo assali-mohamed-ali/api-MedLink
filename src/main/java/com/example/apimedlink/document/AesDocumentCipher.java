@@ -25,6 +25,7 @@ public final class AesDocumentCipher implements DocumentCipher {
     private static final int IV_BYTES = 12;
     private static final int TAG_BITS = 128;
     private static final int VERSION_BYTES = 1;
+    static final int PAYLOAD_OVERHEAD_BYTES = VERSION_BYTES + IV_BYTES + TAG_BITS / Byte.SIZE;
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final int activeVersion;

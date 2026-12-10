@@ -1,0 +1,58 @@
+rule_files:
+  - alert-rules.yml
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'medlink_registration_total{job="api-medlink-test",instance="busy",outcome="accepted"}'
+        values: '0+30x20'
+      - series: 'medlink_registration_total{job="api-medlink-test",instance="busy",outcome="infrastructure_error"}'
+        values: '0+5x8 40+0x12'
+      - series: 'medlink_registration_total{job="api-medlink-test",instance="closed",outcome="closed"}'
+        values: '0+100x20'
+      - series: 'medlink_registration_total{job="api-medlink-test",instance="low",outcome="infrastructure_error"}'
+        values: '0+1x20'
+      - series: 'medlink_registration_total{job="api-medlink-test",instance="missing",outcome="accepted"}'
+        values: '0+30x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: RegistrationInfrastructureErrors
+      - eval_time: 8m
+        alertname: RegistrationInfrastructureErrors
+        exp_alerts:
+          - exp_labels: {job: api-medlink-test, instance: busy, severity: warning}
+            exp_annotations: {summary: 'Registration infrastructure errors above 2% (api-medlink-test)'}
+      - eval_time: 20m
+        alertname: RegistrationInfrastructureErrors
+  - interval: 1m
+    input_series:
+      - series: 'medlink_mail_smtp_total{job="api-medlink-test",instance="relay",outcome="accepted"}'
+        values: '0+10x10'
+      - series: 'medlink_mail_smtp_total{job="api-medlink-test",instance="relay",outcome="failed"}'
+        values: '0+3x10'
+      - series: 'http_server_requests_seconds_count{job="api-medlink-test",instance="bff",method="POST",uri="/api/auth/login",status="200"}'
+        values: '0+20x10'
+      - series: 'http_server_requests_seconds_count{job="api-medlink-test",instance="bff",method="POST",uri="/api/auth/login",status="503"}'
+        values: '0+4x10'
+      - series: 'http_server_requests_seconds_bucket{job="api-medlink-test",instance="bff",method="POST",uri="/api/auth/login",status="200",le="2"}'
+        values: '0+12x10'
+      - series: 'http_server_requests_seconds_bucket{job="api-medlink-test",instance="bff",method="POST",uri="/api/auth/login",status="200",le="5"}'
+        values: '0+20x10'
+      - series: 'http_server_requests_seconds_bucket{job="api-medlink-test",instance="bff",method="POST",uri="/api/auth/login",status="200",le="+Inf"}'
+        values: '0+20x10'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: MailSmtpFailures
+        exp_alerts:
+          - exp_labels: {job: api-medlink-test, instance: relay, severity: warning}
+            exp_annotations: {summary: 'SMTP failures above 5% (api-medlink-test)'}
+      - eval_time: 8m
+        alertname: AuthenticationInfrastructureErrors
+        exp_alerts:
+          - exp_labels: {job: api-medlink-test, instance: bff, severity: warning}
+            exp_annotations: {summary: 'Authentication infrastructure errors above 2% (api-medlink-test)'}
+      - eval_time: 8m
+        alertname: AuthenticationLatencyHigh
+        exp_alerts:
+          - exp_labels: {job: api-medlink-test, instance: bff, severity: warning}
+            exp_annotations: {summary: 'Authentication P95 exceeds 2 seconds (api-medlink-test)'}
