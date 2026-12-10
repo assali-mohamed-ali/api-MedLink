@@ -37,3 +37,28 @@ configuration backup through the private administration path, record the exact s
 the change, and keep rollback instructions for those fields. Applying a partial export wholesale can
 replace existing mappings. Use field-level changes and rerun the check with a fresh export after a
 correction or rollback. See the [Keycloak partial export API](https://www.keycloak.org/docs-api/latest/rest-api/index.html#_post_adminrealmsrealm_partial_export).
+
+## Reconcile an approved realm policy change
+
+Run the policy tool from the reviewed API revision. Use a short-lived administration token supplied as
+`MEDLINK_KEYCLOAK_OPERATOR_TOKEN` through the approved private environment. Coordinate an operator maintenance
+window so policy changes cannot race with another administrator. Take the configuration backup first.
+
+Create a private plan for the fields under review. Planning reads Keycloak and writes a new local file with mode 0600.
+
+```sh
+python3 keycloak/reconcile_realm_policy.py --origin "$KEYCLOAK_PRIVATE_ORIGIN" \
+  plan /private/medlink-policy.json --field failureFactor
+```
+
+Inspect the before and after values privately. Record the plan's printed SHA-256 in the change approval, then apply
+using that exact digest. The tool checks the endpoint, realm identity, and current field values before writing.
+
+```sh
+python3 keycloak/reconcile_realm_policy.py --origin "$KEYCLOAK_PRIVATE_ORIGIN" \
+  apply /private/medlink-policy.json --approved-sha256 "$APPROVED_PLAN_SHA256"
+```
+
+Keep the plan private. Use its digest, status, and reported field names in the operations record. If the command
+fails or is interrupted, read the realm before deciding whether to repeat the command. An approved rollback uses
+`rollback` with the same plan and digest. Apply and rollback both verify the resulting values.
