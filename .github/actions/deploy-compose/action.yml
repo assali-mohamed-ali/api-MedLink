@@ -98,15 +98,14 @@ runs:
           curl -fsS -X POST -H "X-Vault-Token: $token" "$VAULT_ADDR/v1/auth/token/revoke-self" > /dev/null || true
           [ "$read_ok" -eq 1 ] && [ -s "$RUNNER_TEMP/secrets.json" ]
         }
+        trap 'rm -f "$RUNNER_TEMP/secrets.json"' EXIT
         if ! vault_read; then
-          rm -f "$RUNNER_TEMP/secrets.json"
           echo "::error::Unable to obtain valid deployment secrets from Vault. Deployment stopped before contacting the server."
           exit 1
         fi
         jq -r '.[]' "$RUNNER_TEMP/secrets.json" | while IFS= read -r value; do echo "::add-mask::$value"; done
         python3 deploy/render-env.py env "$DEPLOY_SETTINGS_FILE" < "$RUNNER_TEMP/secrets.json" > "$RUNNER_TEMP/deploy.env"
         python3 deploy/render-env.py backup < "$RUNNER_TEMP/secrets.json" > "$RUNNER_TEMP/backup.env"
-        rm -f "$RUNNER_TEMP/secrets.json"
         printf "APP_IMAGE='%s'\n" "$DEPLOY_IMAGE" >> "$RUNNER_TEMP/deploy.env"
 
     - name: Configure SSH
@@ -159,6 +158,7 @@ runs:
           "docker login ghcr.io -u '$GHCR_USER' --password-stdin"
 
     - name: Pull and roll out the API container
+      id: rollout
       shell: bash
       env:
         DEPLOY_HOST: ${{ inputs.host }}
@@ -219,7 +219,7 @@ runs:
         exit 1
 
     - name: Show the API logs on failure
-      if: failure()
+      if: failure() && (steps.rollout.outcome == 'success' || steps.rollout.outcome == 'failure')
       shell: bash
       env:
         DEPLOY_HOST: ${{ inputs.host }}

@@ -46,6 +46,9 @@ jobs:
         run: bash deploy/test/update-app-image.test.sh
 
       # MLink-168: the cross-repository gate waits for the matching staging jobs without deadlocking.
+      - name: Verify Vault deployment failure handling
+        run: bash deploy/test/vault-deploy.test.sh
+
       - name: Test the cross-repository staging gate
         run: bash .github/scripts/test/wait-for-staging.test.sh
 
