@@ -31,7 +31,7 @@ class FakeCluster:
             if component in self.read_behavior:
                 return self.read_behavior[component](self.current[component])
             return self.current[component]
-        if argv[0] == "deploy":
+        if argv[0] in ("deploy", "rollback"):
             component, image = argv[1], argv[2]
             self.current[component] = image
             behavior = self.deploy_behavior.pop(component, None)
@@ -55,11 +55,15 @@ class CoordinateTest(unittest.TestCase):
         }))
         self.plan = self.root / "plan.json"
         self.plan.write_text(json.dumps({
-            component: {
-                "deploy": ["deploy", component, "{image}"],
-                "read": ["read", component],
-            }
-            for component in coordinate.ORDER
+            "api": {
+                "deploy": ["deploy", "api", "{image}"],
+                "read": ["read", "api"],
+                "rollback": ["rollback", "api", "{image}"],
+            },
+            "dashboard": {
+                "deploy": ["deploy", "dashboard", "{image}"],
+                "read": ["read", "dashboard"],
+            },
         }))
         self.lock = self.root / "shared" / "rollout.lock"
         self.state = self.root / "shared" / "rollout-state.json"
@@ -108,11 +112,12 @@ class CoordinateTest(unittest.TestCase):
 
     def test_a_wrong_readback_after_api_deploy_rolls_it_back_before_dashboard(self):
         cluster = FakeCluster(read_behavior={"api": lambda image: API_OLD})
-        with self.assertRaisesRegex(coordinate.RolloutError, "not running the released image"):
+        with self.assertRaisesRegex(coordinate.RolloutError, "not running the requested image"):
             self.rollout(cluster)
 
         self.assertEqual(API_OLD, cluster.current["api"])
-        self.assertNotIn("dashboard", [call[1] for call in cluster.calls if call[0] == "deploy"])
+        self.assertEqual(["rollback", "api", API_OLD], cluster.calls[-2])
+        self.assertNotIn("dashboard", [call[1] for call in cluster.calls if call[0] in ("deploy", "rollback")])
         self.assertEqual("rolled_back", self.state_value()["status"])
 
     def test_a_failed_rollback_requires_manual_recovery(self):

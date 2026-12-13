@@ -84,12 +84,16 @@ def read_running(run, plan, component):
     return _immutable(lines[0], component)
 
 
-def deploy_and_verify(run, plan, component, image):
-    run(_argv(plan, component, "deploy", image))
+def apply_and_verify(run, plan, component, image, step="deploy"):
+    run(_argv(plan, component, step, image))
     running = read_running(run, plan, component)
     if running != image:
-        raise RolloutError(f"{component} is not running the released image after deployment")
+        raise RolloutError(f"{component} is not running the requested image after {step}")
     return running
+
+
+def deploy_and_verify(run, plan, component, image):
+    return apply_and_verify(run, plan, component, image)
 
 
 @contextlib.contextmanager
@@ -160,7 +164,8 @@ def coordinate(manifest, evidence, bundle, trusted_key, lock, state_path, plan_p
                 if previous[component] == targets[component]:
                     continue
                 try:
-                    deploy_and_verify(run, plan, component, previous[component])
+                    step = "rollback" if "rollback" in plan[component] else "deploy"
+                    apply_and_verify(run, plan, component, previous[component], step)
                     recovery.append(f"rolled back {component}")
                 except Exception as rollback_error:  # noqa: BLE001 - keep recovering the rest
                     failed.append(component)
