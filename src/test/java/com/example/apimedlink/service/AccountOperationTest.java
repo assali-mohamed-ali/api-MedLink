@@ -181,12 +181,19 @@ class AccountOperationTest {
     }
 
     @Test
-    void askingAgainForTheSameChangeReusesThePendingOperation() {
+    void repeatingTheSameChangeHonorsBackoffAndReusesThePendingOperation() {
         doThrow(new KeycloakUnavailableException("down")).doNothing().when(keycloak).setEnabled(id, false);
         assertThatThrownBy(this::disable).isInstanceOf(KeycloakUnavailableException.class);
 
-        disable();
+        assertThatThrownBy(this::disable)
+                .isInstanceOfSatisfying(ApiException.class,
+                        e -> assertThat(e.getCode()).isEqualTo("OPERATION_PENDING"));
+        verify(keycloak, times(1)).setEnabled(id, false);
+        assertThat(outcomes(AuditAction.ACCOUNT_DISABLED)).containsExactly("ATTEMPTED");
 
+        worker.runDue(later(1));
+
+        verify(keycloak, times(2)).setEnabled(id, false);
         assertThat(outcomes(AuditAction.ACCOUNT_DISABLED))
                 .as("no second ATTEMPTED entry: the same operation is carried on").containsExactly("ATTEMPTED", "SUCCESS");
         assertThat(operations()).isEqualTo(1);
