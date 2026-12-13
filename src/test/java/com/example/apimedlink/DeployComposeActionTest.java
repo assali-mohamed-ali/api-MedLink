@@ -45,7 +45,7 @@ class DeployComposeActionTest {
     void theDeployGivesTheRuntimeRoleItsLoginBeforeTheApiStarts() {
         String action = read(ACTION);
         int database = action.indexOf("up -d --wait postgres");
-        int role = action.indexOf("exec -T postgres bash /docker-entrypoint-initdb.d/10-app-role.sh");
+        int role = action.indexOf("exec -T postgres bash -s < docker/postgres/initdb/10-app-role.sh");
         int api = action.indexOf("up -d --no-build --remove-orphans app");
 
         assertThat(database).as("the database is started and healthy first").isNotNegative();

@@ -18,6 +18,7 @@ spring:
       mail.smtp.auth: true
       mail.smtp.starttls.enable: true
       mail.smtp.starttls.required: true
+      mail.smtp.ssl.checkserveridentity: true
   flyway:
     # GitHub #57: Flyway migrates as the schema owner; the datasource above is the runtime role (medlink_app),
     # which cannot change the schema. No default, checked like the datasource (DatabaseCredentialsCheck).
