@@ -70,9 +70,53 @@ prune_snapshots() {
 }
 
 changed=()
+rollout_started=0
+wait_ready() {
+  local attempt body
+  for attempt in $(seq 1 30); do
+    if body="$(curl -fsS --max-time 5 "$health_url")" && python3 -c 'import json, sys; sys.exit(json.load(sys.stdin).get("status") != "UP")' <<<"$body"; then
+      return 0
+    fi
+    sleep 5
+  done
+  return 1
+}
+rollback_rollout() {
+  local reference actual
+  test -f "$backup/api-image" || {
+    echo 'Rollout failed before a previous API image could be recorded; no automatic rollback.' >&2
+    return 1
+  }
+  read -r reference actual < "$backup/api-image" || return 1
+  if [[ ! "$reference" =~ ^ghcr\.io/assali-mohamed-ali/api-medlink@sha256:[0-9a-f]{64}$ ]]; then
+    echo 'Previous API image is not digest-pinned; automatic rollback refused.' >&2
+    return 1
+  fi
+  if ! compose up -d --no-build --remove-orphans app >&2; then
+    echo 'Rollback could not recreate the previous API container.' >&2
+    return 1
+  fi
+  local container
+  container="$(compose ps -q app)"
+  if [[ -z "$container" ]]; then
+    echo 'Rollback left no running API container.' >&2
+    return 1
+  fi
+  read -r current_ref current_id < <(docker container inspect --format '{{.Config.Image}} {{.Image}}' "$container")
+  if [[ "$current_ref" != "$reference" || "$current_id" != "$actual" ]]; then
+    echo 'Rollback readback did not find the previous API image.' >&2
+    return 1
+  fi
+  if ! wait_ready; then
+    echo 'Previous API image restarted but did not become ready.' >&2
+    return 1
+  fi
+  echo "Rolled back to the previous API image: $reference" >&2
+  return 0
+}
 restore_interrupted() {
   local failure=$?
-  trap - EXIT
+  trap - EXIT INT TERM
   if (( failure != 0 )); then
     for file in "${changed[@]}"; do
       if [[ -f "$backup/$file" ]]; then
@@ -85,7 +129,15 @@ restore_interrupted() {
     prune_snapshots
     echo "Deployment configuration snapshot retained at $backup" >&2
     if [[ -n "$image" ]]; then
-      echo 'Rollout failed. Verify the running image, database credentials and schema before recovery.' >&2
+      if (( rollout_started == 1 )); then
+        if rollback_rollout; then
+          echo 'Rollout failed; the previous API image was restored. Database and Keycloak compatibility still need operator review.' >&2
+        else
+          echo 'Rollout failed and automatic rollback did not complete. Verify the running image, database credentials and schema before recovery.' >&2
+        fi
+      else
+        echo 'Deployment stopped before the API rollout; no container change was made.' >&2
+      fi
     fi
   fi
   exit "$failure"
@@ -102,21 +154,14 @@ if [[ -n "$image" ]]; then
   compose up -d --wait --wait-timeout 120 postgres
   # Read the activated file even when PostgreSQL retains an older bind mount.
   compose exec -T postgres bash -s < "$project/docker/postgres/initdb/10-app-role.sh"
+  rollout_started=1
   compose up -d --no-build --remove-orphans app
   running_container="$(compose ps -q app)"
   test -n "$running_container"
   read -r reference actual < <(docker container inspect --format '{{.Config.Image}} {{.Image}}' "$running_container")
   test "$reference" = "$image"
   test "$actual" = "$(docker image inspect --format '{{.Id}}' "$image")"
-  ready=false
-  for attempt in $(seq 1 30); do
-    if body="$(curl -fsS --max-time 5 "$health_url")" && python3 -c 'import json, sys; sys.exit(json.load(sys.stdin).get("status") != "UP")' <<<"$body"; then
-      ready=true
-      break
-    fi
-    sleep 5
-  done
-  test "$ready" = true
+  wait_ready
 fi
 
 trap - EXIT INT TERM
