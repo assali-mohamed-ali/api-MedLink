@@ -57,6 +57,19 @@ groups:
           severity: warning
         annotations:
           summary: 'SMTP failures above 5% ({{ $labels.job }})'
+      - alert: AccountEmailBacklog
+        expr: medlink_mail_outbox_oldest_pending_seconds{job=~"api-medlink-.+"} > 300
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Account email queued longer than five minutes ({{ $labels.job }})'
+      - alert: AccountEmailTerminalFailure
+        expr: sum by (job, instance) (increase(medlink_mail_verification_outbox_total{job=~"api-medlink-.+",outcome="FAILED"}[15m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Account email delivery reached a terminal failure ({{ $labels.job }})'
       - alert: HighLatencyP95
         expr: histogram_quantile(0.95, sum by (job, instance, le) (rate(http_server_requests_seconds_bucket[5m]))) > 1
         for: 10m

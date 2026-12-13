@@ -56,3 +56,24 @@ tests:
         exp_alerts:
           - exp_labels: {job: api-medlink-test, instance: bff, severity: warning}
             exp_annotations: {summary: 'Authentication P95 exceeds 2 seconds (api-medlink-test)'}
+  - interval: 1m
+    input_series:
+      - series: 'medlink_mail_outbox_oldest_pending_seconds{job="api-medlink-test",instance="relay"}'
+        values: '301+60x4 0+0x10'
+      - series: 'medlink_mail_verification_outbox_total{job="api-medlink-test",instance="relay",outcome="FAILED"}'
+        values: '0 0 1+0x10'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: AccountEmailBacklog
+      - eval_time: 3m
+        alertname: AccountEmailBacklog
+        exp_alerts:
+          - exp_labels: {job: api-medlink-test, instance: relay, severity: warning}
+            exp_annotations: {summary: 'Account email queued longer than five minutes (api-medlink-test)'}
+      - eval_time: 6m
+        alertname: AccountEmailBacklog
+      - eval_time: 3m
+        alertname: AccountEmailTerminalFailure
+        exp_alerts:
+          - exp_labels: {job: api-medlink-test, instance: relay, severity: warning}
+            exp_annotations: {summary: 'Account email delivery reached a terminal failure (api-medlink-test)'}

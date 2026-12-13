@@ -18,8 +18,11 @@ restricted evidence store.
 After real-browser staging acceptance completes, record the digest and source pairs
 and the exact report hash in a release manifest. The release owner reviews the
 report and signs the manifest bytes using the approved release-signing key.
-Retain the report, signed manifest and signature bundle by manifest SHA-256 in
-the controlled evidence store. Keep each release's bundle and approval together.
+Use JSON for the acceptance report, including `environment` set to `staging`,
+`runner`, `outcome`, both measured component objects, the measured migration and
+realm contract fields, and ordered role and story lists identical to those in the
+signed record. Retain the report, signed manifest and signature bundle by manifest
+SHA-256 in the controlled evidence store. Keep each release's bundle and approval together.
 
 The manifest contains these fields:
 

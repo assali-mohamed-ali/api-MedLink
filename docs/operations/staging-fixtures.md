@@ -16,8 +16,9 @@ Confirm the database and realm targets from the approved staging configuration.
 Supply the following through the approved staging secret injection procedure for
 a one-off staging application container with no published ports:
 
-- Activate the `staging,staging-fixtures` profiles and set
-  `STAGING_FIXTURE_APPROVED=true` for that container.
+- Activate the `staging,staging-fixtures` profiles and supply the staging
+  `APP_PUBLIC_URL=https://staging.med-l.ink` value to the container as an environment
+  variable. Set `STAGING_FIXTURE_APPROVED=true` for that container.
 - Set `STAGING_FIXTURE_MAIL_DOMAIN` to the controlled domain and
   `STAGING_FIXTURE_SLOT_DATE` to the agreed clinic date in ISO format. Use the same
   date on subsequent runs to verify the existing slot.

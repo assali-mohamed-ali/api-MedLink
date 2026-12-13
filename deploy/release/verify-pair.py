@@ -32,7 +32,7 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def check_pair(manifest, evidence_hash):
+def check_pair(manifest, evidence_hash, report):
     if manifest["schema"] != 1 or manifest["environment"] != "staging":
         raise ValueError("expected a v1 staging manifest")
     for component, (_, registry, _) in REPOSITORIES.items():
@@ -51,6 +51,12 @@ def check_pair(manifest, evidence_hash):
             or acceptance["evidenceSha256"] != evidence_hash
             or set(acceptance["roles"]) != ROLES or set(acceptance["stories"]) != STORIES):
         raise ValueError("complete real-browser staging evidence is required")
+    if report["environment"] != "staging":
+        raise ValueError("acceptance must come from the deployed staging environment")
+    for field in ("runner", "outcome", "api", "dashboard", "databaseMigration",
+                  "identityContractSha256", "roles", "stories"):
+        if report[field] != acceptance[field]:
+            raise ValueError(f"acceptance report {field} differs from the signed release record")
     for component in REPOSITORIES:
         if acceptance[component] != manifest[component]:
             raise ValueError(f"{component} acceptance pair mismatch")
@@ -91,7 +97,8 @@ def main():
             raw = args.manifest.read_bytes()
             snapshot.write_bytes(raw)
             manifest = json.loads(raw, object_pairs_hook=unique_keys)
-            check_pair(manifest, sha256(args.evidence.read_bytes()))
+            evidence = args.evidence.read_bytes()
+            check_pair(manifest, sha256(evidence), json.loads(evidence, object_pairs_hook=unique_keys))
             subprocess.run([
                 "cosign", "verify-blob", "--key", str(args.trusted_key), "--bundle", str(args.bundle), str(snapshot),
             ], check=True, stdout=subprocess.DEVNULL)

@@ -10,7 +10,7 @@ PR history was checked against the published heads. [API #209](https://github.co
 | API #204 | `31f2a17f8db7cecd9acd4f659a2832fd4c57b157` | Role validation and session-bound write protection remain. The paired checkout pin changed in CI. |
 | API #205 | `79aec5a745c4faafcce159ff8803b95832dc2a49` | The original patch paths match apart from CI. The realm apply tool covers allowlisted fields, with exclusive maintenance still required. |
 | API #206 | `0c33e7b89e4c221c7ce8531d216ece1fa1ecf782` | Account-operation retries respect due times. Original patch paths match. |
-| API #207 | `ed8ba2f0c3268487d8d9f02fb070db11ea2e822f` | Document size limits and durable cleanup remain. The review concern about a PUT completing after the delayed DELETE remains open. |
+| API #207 | `ed8ba2f0c3268487d8d9f02fb070db11ea2e822f` | Document size limits and durable cleanup remain. Continued checks of abandoned uploads cover a PUT that completes after the first delayed DELETE. |
 | API #208 | `763d636501dcd3b9898dbc750724dd1c834d3f6c` | PostgreSQL distinct-patient aggregation remains. Original patch paths match. |
 | Dashboard #68 | `8d3d37945817f0a1b87d50941ddc28b56dd3d7ac` | Session-bound writes and CSRF recovery remain exercised by the paired CSRF driver. |
 
@@ -60,3 +60,12 @@ backend and component tests for each story.
 Other paired checks cover explicit stale-CSRF rejection, concurrent retry, and
 session-bound writes across logout and login. All live verification requires
 authorized staging credentials and evidence tied to the exact release manifest.
+
+## Live public smoke
+
+The staging public smoke passed six browser checks, including consent, CSRF and
+anonymous authentication behavior. The production read-only smoke passed four
+checks, including closed registration consent. The staging SSH attempt reached
+the expected host and was refused at public-key authentication. The public checks
+therefore establish the observed edge behavior without identifying the running
+release digests or exercising authenticated clinical workflows.
