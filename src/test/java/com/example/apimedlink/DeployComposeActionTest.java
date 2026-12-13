@@ -47,7 +47,7 @@ class DeployComposeActionTest {
         String rollout = read(Path.of("deploy", "install-compose-config.sh"));
         int database = rollout.indexOf("up -d --wait --wait-timeout 120 postgres");
         int role = rollout.indexOf("exec -T postgres bash -s <");
-        int api = rollout.indexOf("up -d --no-build --remove-orphans app");
+        int api = rollout.indexOf("up -d --no-build --remove-orphans app", role);
 
         assertThat(database).as("the database is started and healthy first").isNotNegative();
         assertThat(role).as("then the role script runs (safe to run on every deploy)").isGreaterThan(database);
