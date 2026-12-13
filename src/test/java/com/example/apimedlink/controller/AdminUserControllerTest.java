@@ -23,10 +23,12 @@ import com.example.apimedlink.security.Roles;
 import com.example.apimedlink.service.KeycloakAdminService;
 import com.example.apimedlink.service.KeycloakUser;
 import com.example.apimedlink.service.KeycloakUserPage;
+import com.example.apimedlink.service.VerificationEmailOutbox;
 import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
 import jakarta.persistence.EntityNotFoundException;
 import java.time.LocalDate;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -38,15 +40,20 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 /** Endpoints 12, 13, 15 and 16 (MLink-69, MLink-70), written from the contract. Real database; Keycloak is a mock. */
-@SpringBootTest
+@SpringBootTest(properties = "app.mail.verification-outbox-interval-ms=3600000")
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
+@Sql(statements = "DELETE FROM verification_email_outbox", executionPhase = Sql.ExecutionPhase.AFTER_TEST_METHOD)
 class AdminUserControllerTest {
+
+    @Autowired
+    VerificationEmailOutbox outbox;
 
     @Autowired
     MockMvc mvc;

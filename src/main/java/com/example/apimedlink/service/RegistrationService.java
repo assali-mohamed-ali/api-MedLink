@@ -1,8 +1,8 @@
 package com.example.apimedlink.service;
 
 import com.example.apimedlink.exception.EmailTakenException;
-import com.example.apimedlink.model.EmailToken.Purpose;
 import com.example.apimedlink.model.Patient;
+import com.example.apimedlink.repository.PatientProvisioningStore;
 import com.example.apimedlink.repository.PatientRepository;
 import com.example.apimedlink.repository.UserRepository;
 import java.util.Locale;
@@ -14,9 +14,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Patient signup (plan.md §3): Keycloak user first, then our rows under its id in one
- * transaction, then the verification mail. No Keycloak account is left without its rows.
- * A taken email is never revealed: the caller gets the same answer, only the owner is told.
+ * Patient signup reserves a durable operation before contacting Keycloak. An owned,
+ * incomplete identity stays disabled until its patient profile and consent are durable.
  */
 @Service
 public class RegistrationService {
@@ -28,8 +27,8 @@ public class RegistrationService {
     private final KeycloakAdminService keycloak;
     private final UserRepository users;
     private final PatientRepository patients;
-    private final EmailTokenService tokens;
-    private final VerificationEmailOutbox verification;
+    private final PatientProvisioningStore operations;
+    private final PatientProvisioningRecovery recovery;
     private final MailService mail;
     private final MailThrottle throttle;
     private final TransactionTemplate tx;
@@ -39,8 +38,8 @@ public class RegistrationService {
             KeycloakAdminService keycloak,
             UserRepository users,
             PatientRepository patients,
-            EmailTokenService tokens,
-            VerificationEmailOutbox verification,
+            PatientProvisioningStore operations,
+            PatientProvisioningRecovery recovery,
             MailService mail,
             MailThrottle throttle,
             TransactionTemplate tx,
@@ -48,8 +47,8 @@ public class RegistrationService {
         this.keycloak = keycloak;
         this.users = users;
         this.patients = patients;
-        this.tokens = tokens;
-        this.verification = verification;
+        this.operations = operations;
+        this.recovery = recovery;
         this.mail = mail;
         this.throttle = throttle;
         this.tx = tx;
@@ -70,28 +69,35 @@ public class RegistrationService {
             warnOwner(normalized);
             return;
         }
-        UUID id;
-        try {
-            // Outside any transaction: no database connection held while Keycloak answers
-            id = keycloak.createUser(normalized, normalized, profile.getFirstName(), profile.getLastName(), PATIENTS_GROUP);
-        } catch (EmailTakenException knownToKeycloakOnly) {
-            warnOwner(normalized);
-            return;
+        UUID operation = UUID.randomUUID();
+        if (!operations.begin(operation, EmailTokenService.hash(normalized))) {
+            return; // Another request or the worker owns this registration.
         }
         try {
-            keycloak.setPassword(id, password);
             tx.executeWithoutResult(status -> {
+                // This lock also excludes cleanup if the provider takes longer than the initial delay.
+                operations.lock(operation).orElseThrow();
+                if (keycloak.findUserByUsername(normalized).isPresent()) {
+                    throw new EmailTakenException();
+                }
+                UUID id = keycloak.createPendingPatient(PatientProvisioningRecovery.marker(operation),
+                        normalized, profile.getFirstName(), profile.getLastName());
+                keycloak.setPassword(id, password);
                 profile.setId(id);
                 profile.setUsername(normalized);
                 profile.setEmail(normalized);
-                patients.saveAndFlush(profile); // the users row and the patients row, under the Keycloak id
-                String token = tokens.issue(id, Purpose.VERIFY_EMAIL);
-                verification.enqueue(id, normalized, profile.getFirstName(), token);
+                patients.saveAndFlush(profile);
+                operations.transition(operation, id, "FINALIZING");
             });
-        } catch (RuntimeException e) {
-            deleteKeycloakUser(id);
-            throw e;
+        } catch (EmailTakenException duplicate) {
+            operations.finish(operation, "CLEANED", "IDENTITY_CONFLICT");
+            warnOwner(normalized);
+            return;
+        } catch (RuntimeException failed) {
+            recovery.reconcile(operation);
+            throw failed;
         }
+        recovery.reconcile(operation);
     }
 
     /** One warning per address per interval; a mail failure is only logged, like every mail here. */
@@ -103,15 +109,6 @@ public class RegistrationService {
             mail.sendSignupAttemptOnExistingAccount(email);
         } catch (MailException e) {
             log.warn("Sign-up attempt warning could not be sent ({})", e.getClass().getSimpleName());
-        }
-    }
-
-    private void deleteKeycloakUser(UUID id) {
-        try {
-            keycloak.deleteUser(id);
-        } catch (RuntimeException e) {
-            log.error("Signup failed and Keycloak user {} could not be deleted ({}): delete it by hand",
-                    id, e.getClass().getSimpleName());
         }
     }
 }

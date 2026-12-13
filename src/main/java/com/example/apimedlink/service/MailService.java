@@ -75,7 +75,7 @@ public class MailService {
     }
 
     /** US-03: the link to choose a new password. Throws like {@link #sendEmailVerification}. */
-    public void sendPasswordReset(String to, String firstName, String token) {
+    void sendPasswordReset(String to, String firstName, String token, String messageId) {
         String link = UriComponentsBuilder.fromUriString(frontendUrl)
                 .path("/reinitialiser-mot-de-passe")
                 .queryParam("token", token)
@@ -94,14 +94,14 @@ public class MailService {
                 + "<p>Ce lien est valable 1 heure et ne peut servir qu'une fois.<br>"
                 + "Si vous n'êtes pas à l'origine de cette demande, ignorez ce message : votre mot de passe ne change pas.</p>"
                 + "<p>L'équipe MedLink</p>";
-        send(to, "Réinitialisation de votre mot de passe MedLink", text, html);
+        send(to, "Réinitialisation de votre mot de passe MedLink", text, html, messageId);
     }
 
     /**
      * A practitioner's or staff member's first staff-code setup (MLink-62): only the owner of the mailbox gets
      * past it, so a stolen password alone cannot enrol a code. Throws like {@link #sendEmailVerification}.
      */
-    public void sendMfaEnrolmentLink(String to, String firstName, String token) {
+    void sendMfaEnrolmentLink(String to, String firstName, String token, String messageId) {
         String link = UriComponentsBuilder.fromUriString(frontendUrl)
                 .path("/configurer-code")
                 .queryParam("token", token)
@@ -124,14 +124,14 @@ public class MailService {
                 + "Si ce n'était pas vous, quelqu'un connaît votre mot de passe : changez-le et prévenez "
                 + "l'administration.</p>"
                 + "<p>L'équipe MedLink</p>";
-        send(to, "Configurez votre code de connexion MedLink", text, html);
+        send(to, "Configurez votre code de connexion MedLink", text, html, messageId);
     }
 
     /**
      * A staff account an admin created (MLink-71): its owner opens the link and chooses the first password.
      * Throws like {@link #sendEmailVerification}.
      */
-    public void sendAccountActivation(String to, String firstName, String token) {
+    void sendAccountActivation(String to, String firstName, String token, String messageId) {
         String link = UriComponentsBuilder.fromUriString(frontendUrl)
                 .path("/activer-compte")
                 .queryParam("token", token)
@@ -151,7 +151,7 @@ public class MailService {
                 + "<p>Ce lien est valable 24 heures et ne peut servir qu'une fois.<br>"
                 + "Si vous n'attendiez pas ce message, ignorez-le.</p>"
                 + "<p>L'équipe MedLink</p>";
-        send(to, "Activez votre compte MedLink", text, html);
+        send(to, "Activez votre compte MedLink", text, html, messageId);
     }
 
     /**

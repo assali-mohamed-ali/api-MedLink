@@ -87,13 +87,13 @@ public class EmailVerificationService {
             log.warn("Verification mail not resent: Keycloak lookup failed ({})", e.getClass().getSimpleName());
             return;
         }
-        if (account.emailVerified()) {
+        if (!account.enabled() || account.emailVerified()) {
             return;
         }
         tx.executeWithoutResult(status -> {
             tokens.cancelUnused(id, Purpose.VERIFY_EMAIL);
             String token = tokens.issue(id, Purpose.VERIFY_EMAIL);
-            outbox.enqueue(id, account.email(), account.firstName(), token);
+            outbox.enqueue(id, Purpose.VERIFY_EMAIL, account.email(), account.firstName(), token);
         });
     }
 }

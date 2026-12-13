@@ -3,10 +3,8 @@ package com.example.apimedlink.service;
 import com.example.apimedlink.model.EmailToken.Purpose;
 import com.example.apimedlink.model.User;
 import java.util.UUID;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.mail.MailException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * The link a practitioner or staff member needs for their first staff-code setup (MLink-62, review of #97): mailed
@@ -16,36 +14,29 @@ import org.springframework.stereotype.Service;
 @Service
 public class MfaEnrolmentLinks {
 
-    private static final Logger log = LoggerFactory.getLogger(MfaEnrolmentLinks.class);
     static final String MAIL_KIND = "mfa-enrolment";
 
     private final EmailTokenService tokens;
-    private final MailService mail;
+    private final VerificationEmailOutbox outbox;
     private final MailThrottle throttle;
 
-    public MfaEnrolmentLinks(EmailTokenService tokens, MailService mail, MailThrottle throttle) {
+    public MfaEnrolmentLinks(EmailTokenService tokens, VerificationEmailOutbox outbox, MailThrottle throttle) {
         this.tokens = tokens;
-        this.mail = mail;
+        this.outbox = outbox;
         this.throttle = throttle;
     }
 
     /**
-     * Mails a new link, older ones stop working. Within the interval nothing is sent and the last link keeps
-     * working. Never throws for the mail: the login answers the same either way.
+     * Queues a new link atomically with token creation. A throttled request leaves the last link usable.
      */
+    @Transactional
     public void send(User user, String firstName) {
         if (!throttle.allow(MAIL_KIND, user.getEmail())) {
             return;
         }
         tokens.cancelUnused(user.getId(), Purpose.MFA_ENROLMENT);
         String token = tokens.issue(user.getId(), Purpose.MFA_ENROLMENT);
-        try {
-            mail.sendMfaEnrolmentLink(user.getEmail(), firstName, token);
-            log.info("Staff code setup link mailed to user {}", user.getId());
-        } catch (MailException e) {
-            log.error("Staff code setup link could not be mailed to user {} ({})", user.getId(),
-                    e.getClass().getSimpleName());
-        }
+        outbox.enqueue(user.getId(), Purpose.MFA_ENROLMENT, user.getEmail(), firstName, token);
     }
 
     /**

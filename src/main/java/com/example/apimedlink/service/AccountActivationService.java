@@ -14,7 +14,6 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
-import org.springframework.mail.MailException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -35,16 +34,16 @@ public class AccountActivationService {
     private final EmailTokenService tokens;
     private final KeycloakAdminService keycloak;
     private final UserRepository users;
-    private final MailService mail;
+    private final VerificationEmailOutbox outbox;
     private final MailThrottle throttle;
     private final TransactionTemplate tx;
 
     public AccountActivationService(EmailTokenService tokens, KeycloakAdminService keycloak, UserRepository users,
-                                    MailService mail, MailThrottle throttle, TransactionTemplate tx) {
+                                    VerificationEmailOutbox outbox, MailThrottle throttle, TransactionTemplate tx) {
         this.tokens = tokens;
         this.keycloak = keycloak;
         this.users = users;
-        this.mail = mail;
+        this.outbox = outbox;
         this.throttle = throttle;
         this.tx = tx;
     }
@@ -99,19 +98,11 @@ public class AccountActivationService {
         if (!account.enabled() || account.emailVerified()) {
             return;
         }
-        String token = tx.execute(status -> {
+        tx.executeWithoutResult(status -> {
             tokens.cancelUnused(id, Purpose.ACTIVATE_ACCOUNT);
-            return tokens.issue(id, Purpose.ACTIVATE_ACCOUNT);
+            String token = tokens.issue(id, Purpose.ACTIVATE_ACCOUNT);
+            outbox.enqueue(id, Purpose.ACTIVATE_ACCOUNT, account.email(), account.firstName(), token);
         });
-        sendActivationMail(account.email(), account.firstName(), token);
     }
 
-    /** A mail failure is only logged: the person can ask for a new link. */
-    private void sendActivationMail(String email, String firstName, String token) {
-        try {
-            mail.sendAccountActivation(email, firstName, token);
-        } catch (MailException e) {
-            log.warn("Activation mail could not be sent ({})", e.getClass().getSimpleName());
-        }
-    }
 }

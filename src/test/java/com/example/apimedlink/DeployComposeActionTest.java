@@ -43,10 +43,11 @@ class DeployComposeActionTest {
 
     @Test
     void theDeployGivesTheRuntimeRoleItsLoginBeforeTheApiStarts() {
-        String action = read(ACTION);
-        int database = action.indexOf("up -d --wait postgres");
-        int role = action.indexOf("exec -T postgres bash -s < docker/postgres/initdb/10-app-role.sh");
-        int api = action.indexOf("up -d --no-build --remove-orphans app");
+        assertThat(read(ACTION)).contains("deploy/install-compose-config.sh");
+        String rollout = read(Path.of("deploy", "install-compose-config.sh"));
+        int database = rollout.indexOf("up -d --wait --wait-timeout 120 postgres");
+        int role = rollout.indexOf("exec -T postgres bash -s <");
+        int api = rollout.indexOf("up -d --no-build --remove-orphans app");
 
         assertThat(database).as("the database is started and healthy first").isNotNegative();
         assertThat(role).as("then the role script runs (safe to run on every deploy)").isGreaterThan(database);

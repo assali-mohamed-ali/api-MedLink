@@ -16,7 +16,6 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
-import org.springframework.mail.MailException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -36,17 +35,17 @@ public class ForgotPasswordService {
     private final EmailTokenService tokens;
     private final KeycloakAdminService keycloak;
     private final UserRepository users;
-    private final MailService mail;
+    private final VerificationEmailOutbox outbox;
     private final MailThrottle throttle;
     private final SessionRevocationStore revocations;
     private final TransactionTemplate tx;
 
     public ForgotPasswordService(EmailTokenService tokens, KeycloakAdminService keycloak, UserRepository users,
-            MailService mail, MailThrottle throttle, SessionRevocationStore revocations, TransactionTemplate tx) {
+            VerificationEmailOutbox outbox, MailThrottle throttle, SessionRevocationStore revocations, TransactionTemplate tx) {
         this.tokens = tokens;
         this.keycloak = keycloak;
         this.users = users;
-        this.mail = mail;
+        this.outbox = outbox;
         this.throttle = throttle;
         this.revocations = revocations;
         this.tx = tx;
@@ -71,15 +70,11 @@ public class ForgotPasswordService {
         if (!account.enabled() || !account.emailVerified()) {
             return;
         }
-        String token = tx.execute(status -> {
+        tx.executeWithoutResult(status -> {
             tokens.cancelUnused(id, Purpose.PASSWORD_RESET);
-            return tokens.issue(id, Purpose.PASSWORD_RESET);
+            String token = tokens.issue(id, Purpose.PASSWORD_RESET);
+            outbox.enqueue(id, Purpose.PASSWORD_RESET, account.email(), account.firstName(), token);
         });
-        try {
-            mail.sendPasswordReset(account.email(), account.firstName(), token);
-        } catch (MailException e) {
-            log.warn("Password reset mail could not be sent ({})", e.getClass().getSimpleName());
-        }
     }
 
     public void reset(String token, String newPassword) {

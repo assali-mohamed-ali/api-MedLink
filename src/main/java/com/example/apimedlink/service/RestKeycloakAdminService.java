@@ -56,8 +56,21 @@ public class RestKeycloakAdminService implements KeycloakAdminService {
 
     @Override
     public UUID createUser(String username, String email, String firstName, String lastName, String groupPath) {
-        UserRepresentation body = new UserRepresentation(
-                null, username, email, firstName, lastName, true, false, List.of(groupPath));
+        return createUser(new UserRepresentation(
+                null, username, email, firstName, lastName, true, false, List.of(groupPath)));
+    }
+
+    @Override
+    public UUID createPendingPatient(String marker, String email, String firstName, String lastName) {
+        UUID id = createUser(new UserRepresentation(null, marker, email, firstName, lastName,
+                false, false, List.of(RegistrationService.PATIENTS_GROUP)));
+        if (!pendingPatientMatches(getUserRepresentation(id), marker, email)) {
+            throw new KeycloakUnavailableException("create pending patient: ownership readback failed");
+        }
+        return id;
+    }
+
+    private UUID createUser(UserRepresentation body) {
         URI location = call("create user", bearer -> http.post().uri(users)
                 .header(HttpHeaders.AUTHORIZATION, bearer)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -73,7 +86,11 @@ public class RestKeycloakAdminService implements KeycloakAdminService {
             throw new KeycloakUnavailableException("create user: no Location header");
         }
         String path = location.getPath();
-        return UUID.fromString(path.substring(path.lastIndexOf('/') + 1));
+        try {
+            return UUID.fromString(path == null ? "" : path.substring(path.lastIndexOf('/') + 1));
+        } catch (IllegalArgumentException malformed) {
+            throw new KeycloakUnavailableException("create user: invalid Location header");
+        }
     }
 
     @Override
@@ -201,6 +218,53 @@ public class RestKeycloakAdminService implements KeycloakAdminService {
         return found == null || found.length == 0
                 ? Optional.empty()
                 : Optional.of(toUser(UUID.fromString(found[0].id()), found[0]));
+    }
+
+    @Override
+    public Optional<KeycloakUser> findUserByUsername(String username) {
+        UserRepresentation[] found = call("find user by username", bearer -> http.get()
+                .uri(users + "?username={username}&exact=true&briefRepresentation=false", username)
+                .header(HttpHeaders.AUTHORIZATION, bearer)
+                .accept(MediaType.APPLICATION_JSON)
+                .retrieve()
+                .body(UserRepresentation[].class));
+        if (found == null) {
+            throw new KeycloakUnavailableException("find user by username: empty body");
+        }
+        return java.util.Arrays.stream(found)
+                .filter(user -> username.equals(user.username()))
+                .map(user -> toUser(UUID.fromString(user.id()), user)).findFirst();
+    }
+
+    @Override
+    public void finishPatientProvisioning(UUID id, String marker, String email) {
+        UserRepresentation current = getUserRepresentation(id);
+        // A retry after an ambiguous PUT must not undo a later staff disable or email verification.
+        if (email.equals(current.username()) && email.equals(current.email())) {
+            return;
+        }
+        if (!pendingPatientMatches(current, marker, email)) {
+            throw new KeycloakUnavailableException("finish patient provisioning: ownership readback failed");
+        }
+        UserRepresentation update = new UserRepresentation(null, email, null, null, null, true, null, null);
+        call("finish patient provisioning", bearer -> http.put().uri(users + "/{id}", id)
+                .header(HttpHeaders.AUTHORIZATION, bearer)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(update)
+                .exchange((request, response) -> {
+                    expectFound(response.getStatusCode(), id);
+                    expectSuccess(response.getStatusCode(), "finish patient provisioning");
+                    return null;
+                }));
+        UserRepresentation applied = getUserRepresentation(id);
+        if (!email.equals(applied.username()) || !email.equals(applied.email())) {
+            throw new KeycloakUnavailableException("finish patient provisioning: update not observed");
+        }
+    }
+
+    private static boolean pendingPatientMatches(UserRepresentation user, String marker, String email) {
+        return marker.equals(user.username()) && email.equals(user.email())
+                && Boolean.FALSE.equals(user.enabled()) && Boolean.FALSE.equals(user.emailVerified());
     }
 
     @Override

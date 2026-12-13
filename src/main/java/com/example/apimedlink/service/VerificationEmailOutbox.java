@@ -1,6 +1,7 @@
 package com.example.apimedlink.service;
 
 import com.example.apimedlink.model.EmailToken.Purpose;
+import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -25,15 +26,12 @@ import org.springframework.mail.MailException;
 import org.springframework.mail.MailPreparationException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
-/** Durable delivery for patient verification. Relay acceptance is recorded and may be observed more than once. */
+/** Durable delivery of account links. Relay acceptance is recorded and may be observed more than once. */
 @Service
 public class VerificationEmailOutbox {
     private static final Logger log = LoggerFactory.getLogger(VerificationEmailOutbox.class);
@@ -56,8 +54,11 @@ public class VerificationEmailOutbox {
         this.tokens = tokens;
         this.json = json;
         this.metrics = metrics;
-        this.worker = new TransactionTemplate(transactions.getTransactionManager());
-        this.worker.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.worker = transactions;
+        Gauge.builder("medlink.mail.outbox.pending", this,
+                outbox -> outbox.pendingCount()).register(metrics);
+        Gauge.builder("medlink.mail.outbox.oldest.pending.seconds", this,
+                outbox -> outbox.oldestPendingSeconds()).register(metrics);
         try {
             Mac derivation = Mac.getInstance("HmacSHA256");
             derivation.init(new SecretKeySpec(Base64.getDecoder().decode(masterKey.trim()), "HmacSHA256"));
@@ -69,41 +70,45 @@ public class VerificationEmailOutbox {
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
-    public void enqueue(UUID user, String address, String firstName, String token) {
+    public void enqueue(UUID user, Purpose purpose, String address, String firstName, String token) {
         UUID id = UUID.randomUUID();
         Instant now = Instant.now();
         db.update("""
                 INSERT INTO verification_email_outbox (id, user_id, sealed_payload, next_attempt_at, expires_at)
                 VALUES (?, ?, ?, ?, ?)
-                """, id, user, seal(id, new Message(address, firstName, token)), utc(now),
-                utc(now.plus(Purpose.VERIFY_EMAIL.validity())));
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                try {
-                    worker.executeWithoutResult(status -> deliver(select(id, Instant.now()), Instant.now()));
-                } catch (RuntimeException unavailable) {
-                    log.warn("Immediate verification delivery deferred to the outbox worker");
-                }
-            }
-        });
+                """, id, user, seal(id, new Message(address, firstName, token, purpose)), utc(now),
+                utc(now.plus(purpose.validity())));
     }
 
-    @Scheduled(fixedDelayString = "${app.mail.verification-outbox-interval-ms:30000}")
+    @Scheduled(initialDelayString = "${app.mail.verification-outbox-interval-ms:1000}",
+            fixedDelayString = "${app.mail.verification-outbox-interval-ms:1000}")
     void runDue() {
         runDue(Instant.now());
     }
 
+    private double pendingCount() {
+        return db.queryForObject("""
+                SELECT count(*) FROM verification_email_outbox WHERE status = 'PENDING'
+                """, Long.class);
+    }
+
+    private double oldestPendingSeconds() {
+        return db.queryForObject("""
+                SELECT coalesce(extract(epoch FROM (now() - min(created_at))), 0)
+                FROM verification_email_outbox WHERE status = 'PENDING'
+                """, Double.class);
+    }
+
     public void runDue(Instant now) {
         for (int i = 0; i < 10; i++) {
-            if (!Boolean.TRUE.equals(worker.execute(status -> deliver(select(null, now), now)))) {
+            if (!Boolean.TRUE.equals(worker.execute(status -> deliver(select(now), now)))) {
                 break;
             }
         }
         db.update("DELETE FROM verification_email_outbox WHERE finished_at < ?", utc(now.minusSeconds(604800)));
     }
 
-    private List<Delivery> select(UUID id, Instant now) {
+    private List<Delivery> select(Instant now) {
         String due = """
                 SELECT id, user_id, sealed_payload, expires_at, attempts FROM verification_email_outbox
                 WHERE status = 'PENDING' AND next_attempt_at <= ?
@@ -113,8 +118,7 @@ public class VerificationEmailOutbox {
                 row.getObject("id", UUID.class), row.getObject("user_id", UUID.class),
                 row.getBytes("sealed_payload"), row.getObject("expires_at", OffsetDateTime.class).toInstant(),
                 row.getInt("attempts"));
-        return id == null ? db.query(due + claim, mapper, utc(now))
-                : db.query(due + " AND id = ?" + claim, mapper, utc(now), id);
+        return db.query(due + claim, mapper, utc(now));
     }
 
     private boolean deliver(List<Delivery> selected, Instant now) {
@@ -133,13 +137,25 @@ public class VerificationEmailOutbox {
             finish(delivery.id(), "FAILED", now);
             return true;
         }
-        if (!tokens.isValid(message.token(), Purpose.VERIFY_EMAIL, delivery.user(), now)) {
+        // V38 payloads have no purpose and contain only verification links.
+        Purpose purpose = message.purpose() == null ? Purpose.VERIFY_EMAIL : message.purpose();
+        if (!tokens.isValid(message.token(), purpose, delivery.user(), now)
+                || !addressIsCurrent(delivery.user(), message.address())) {
             finish(delivery.id(), "EXPIRED", now);
             return true;
         }
         try {
-            mail.sendEmailVerification(message.address(), message.firstName(), message.token(),
-                    "<verification-" + delivery.id() + "@medlink>");
+            String messageId = "<verification-" + delivery.id() + "@medlink>";
+            switch (purpose) {
+                case VERIFY_EMAIL -> mail.sendEmailVerification(
+                        message.address(), message.firstName(), message.token(), messageId);
+                case ACTIVATE_ACCOUNT -> mail.sendAccountActivation(
+                        message.address(), message.firstName(), message.token(), messageId);
+                case MFA_ENROLMENT -> mail.sendMfaEnrolmentLink(
+                        message.address(), message.firstName(), message.token(), messageId);
+                case PASSWORD_RESET -> mail.sendPasswordReset(
+                        message.address(), message.firstName(), message.token(), messageId);
+            }
             finish(delivery.id(), "ACCEPTED", now);
         } catch (MailAuthenticationException | MailPreparationException permanent) {
             finish(delivery.id(), "FAILED", now);
@@ -148,11 +164,18 @@ public class VerificationEmailOutbox {
             if (attempts >= 8) {
                 finish(delivery.id(), "FAILED", now);
             } else {
+                metrics.counter("medlink.mail.outbox.retry", "purpose", purpose.name()).increment();
                 db.update("UPDATE verification_email_outbox SET attempts = ?, next_attempt_at = ? WHERE id = ?",
                         attempts, utc(now.plusSeconds(Math.min(3600, 30L << attempts))), delivery.id());
             }
         }
         return true;
+    }
+
+    private boolean addressIsCurrent(UUID user, String address) {
+        return Boolean.TRUE.equals(db.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM users WHERE id = ? AND lower(email) = lower(?))
+                """, Boolean.class, user, address));
     }
 
     private void finish(UUID id, String status, Instant now) {
@@ -161,7 +184,7 @@ public class VerificationEmailOutbox {
                 """, status, utc(now), id);
         metrics.counter("medlink.mail.verification.outbox", "outcome", status).increment();
         if ("FAILED".equals(status)) {
-            log.warn("Verification email delivery reached a terminal failure");
+            log.warn("Account email delivery reached a terminal failure");
         }
     }
 
@@ -197,7 +220,7 @@ public class VerificationEmailOutbox {
         return time.atOffset(ZoneOffset.UTC);
     }
 
-    private record Message(String address, String firstName, String token) { }
+    private record Message(String address, String firstName, String token, Purpose purpose) { }
 
     private record Delivery(UUID id, UUID user, byte[] payload, Instant expires, int attempts) { }
 }

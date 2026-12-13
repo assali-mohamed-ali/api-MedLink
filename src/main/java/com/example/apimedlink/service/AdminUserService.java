@@ -30,7 +30,6 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
-import org.springframework.mail.MailException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -80,7 +79,7 @@ public class AdminUserService {
     private final PractitionerProfiles profiles;
     private final SessionRevocationStore revocations;
     private final EmailTokenService tokens;
-    private final MailService mail;
+    private final VerificationEmailOutbox outbox;
     private final AuditService audit;
     private final AccountOperationRunner operations;
     private final TransactionTemplate tx;
@@ -90,7 +89,7 @@ public class AdminUserService {
                             PractitionerRepository practitioners, SpecialtyRepository specialties,
                             ClinicRepository clinics, PractitionerProfiles profiles,
                             SessionRevocationStore revocations, EmailTokenService tokens,
-                            MailService mail, AuditService audit, AccountOperationRunner operations,
+                            VerificationEmailOutbox outbox, AuditService audit, AccountOperationRunner operations,
                             TransactionTemplate tx, StaffAccessGuard staffAccess) {
         this.keycloak = keycloak;
         this.users = users;
@@ -101,7 +100,7 @@ public class AdminUserService {
         this.profiles = profiles;
         this.revocations = revocations;
         this.tokens = tokens;
-        this.mail = mail;
+        this.outbox = outbox;
         this.audit = audit;
         this.operations = operations;
         this.tx = tx;
@@ -159,20 +158,18 @@ public class AdminUserService {
         } catch (EmailTakenException knownToKeycloakOnly) {
             throw emailTaken();
         }
-        String token;
         try {
             // The account, its activation token and its audit entry are saved together: all or nothing
-            token = tx.execute(status -> {
+            tx.executeWithoutResult(status -> {
                 saveAccount(id, normalized, firstName, lastName, profile);
                 String issued = tokens.issue(id, Purpose.ACTIVATE_ACCOUNT);
                 audit.recordWithin(AuditAction.ACCOUNT_CREATED, RESOURCE, id.toString(), AuditOutcome.SUCCESS);
-                return issued;
+                outbox.enqueue(id, Purpose.ACTIVATE_ACCOUNT, normalized, firstName, issued);
             });
         } catch (RuntimeException e) {
             deleteKeycloakUser(id);
             throw e;
         }
-        sendActivationMail(normalized, firstName, token);
         return new KeycloakUserPage.Entry(
                 new KeycloakUser(id, normalized, firstName, lastName, true, false), groupPath);
     }
@@ -399,7 +396,7 @@ public class AdminUserService {
     /** A staff member is a plain users row; a practitioner is saved with their profile (both rows at once). */
     private void saveAccount(UUID id, String email, String firstName, String lastName, Profile profile) {
         if (profile == null) {
-            users.save(User.builder().id(id).username(email).email(email).build());
+            users.saveAndFlush(User.builder().id(id).username(email).email(email).build());
             return;
         }
         Practitioner practitioner = new Practitioner(firstName, lastName, profile.specialty());
@@ -407,7 +404,7 @@ public class AdminUserService {
         practitioner.setUsername(email);
         practitioner.setEmail(email);
         practitioner.setClinics(new HashSet<>(profile.clinics()));
-        practitioners.save(practitioner);
+        practitioners.saveAndFlush(practitioner);
     }
 
     /** The Keycloak group of a staff role; PATIENT and anything unknown are refused. */
@@ -428,15 +425,6 @@ public class AdminUserService {
 
     private static boolean isBlank(String value) {
         return value == null || value.isBlank();
-    }
-
-    /** A mail failure is only logged: the account exists, and a new link can be sent later. */
-    private void sendActivationMail(String email, String firstName, String token) {
-        try {
-            mail.sendAccountActivation(email, firstName, token);
-        } catch (MailException e) {
-            log.warn("Activation mail could not be sent ({})", e.getClass().getSimpleName());
-        }
     }
 
     private void deleteKeycloakUser(UUID id) {

@@ -23,8 +23,10 @@ import com.example.apimedlink.security.Roles;
 import com.example.apimedlink.service.EmailTokenService;
 import com.example.apimedlink.service.KeycloakAdminService;
 import com.example.apimedlink.service.KeycloakUser;
+import com.example.apimedlink.service.VerificationEmailOutbox;
 import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import java.util.regex.Matcher;
@@ -41,6 +43,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mail.MailSendException;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
@@ -49,15 +52,19 @@ import org.springframework.test.web.servlet.ResultActions;
  * expires, a new link is mailed, without telling whether an account exists. Real database; Keycloak and the mail
  * sender are mocks.
  */
-@SpringBootTest
+@SpringBootTest(properties = "app.mail.verification-outbox-interval-ms=3600000")
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
+@Sql(statements = "DELETE FROM verification_email_outbox", executionPhase = Sql.ExecutionPhase.AFTER_TEST_METHOD)
 class AccountActivationResendTest {
 
     static final String PASSWORD = "Sel-De-Mer-2026!";
     static final String RESEND_MESSAGE =
             "Si un compte en attente d'activation existe pour cet e-mail, un nouveau lien a été envoyé.";
     static final Pattern LINK = Pattern.compile("http://localhost:3000/activer-compte\\?token=([A-Za-z0-9_-]+)");
+
+    @Autowired
+    VerificationEmailOutbox outbox;
 
     @Autowired
     MockMvc mvc;
@@ -122,6 +129,7 @@ class AccountActivationResendTest {
     /** The token in the last mail sent. */
     private String tokenInLastMail(int mailsSent) throws Exception {
         ArgumentCaptor<MimeMessage> mail = ArgumentCaptor.forClass(MimeMessage.class);
+        outbox.runDue(Instant.now());
         verify(mailSender, times(mailsSent)).send(mail.capture());
         List<MimeMessage> all = mail.getAllValues();
         MimeMessage last = all.get(all.size() - 1);
@@ -135,7 +143,8 @@ class AccountActivationResendTest {
     @Test
     void afterAMailFailureAtCreationAResendMailsALinkThatActivatesTheAccount() throws Exception {
         doThrow(new MailSendException("smtp down")).doNothing().when(mailSender).send(any(MimeMessage.class));
-        createAsStaff().andExpect(status().isCreated()); // the account exists, its first mail was lost
+        createAsStaff().andExpect(status().isCreated());
+        outbox.runDue(Instant.now()); // first delivery attempt fails
         jdbc.update("update email_tokens set created_at = now() - interval '2 minutes' where user_id = ?", userId);
         keycloakKnows(true, false);
 
@@ -178,6 +187,7 @@ class AccountActivationResendTest {
         resend(email).andExpect(status().isAccepted());
         resend(email).andExpect(status().isAccepted());
 
+        outbox.runDue(Instant.now());
         verify(mailSender).send(any(MimeMessage.class)); // once
     }
 

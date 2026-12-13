@@ -673,6 +673,23 @@ public abstract class FunctionalTestBase {
             return to(email).stream().filter(m -> subject.equals(m.get("Subject"))).toList();
         }
 
+        List<Map<?, ?>> await(String email, String subject) {
+            long deadline = System.nanoTime() + java.time.Duration.ofSeconds(15).toNanos();
+            do {
+                List<Map<?, ?>> messages = to(email, subject);
+                if (!messages.isEmpty()) {
+                    return messages;
+                }
+                try {
+                    Thread.sleep(100);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError("Interrupted waiting for mail", interrupted);
+                }
+            } while (System.nanoTime() < deadline);
+            throw new AssertionError("No mail with subject " + subject + " to " + email);
+        }
+
         String text(Map<?, ?> mail) {
             return (String) http.get().uri("/api/v1/message/{id}", mail.get("ID")).retrieve().body(Map.class).get("Text");
         }
@@ -688,10 +705,7 @@ public abstract class FunctionalTestBase {
         }
 
         private String token(String email, String subject, Pattern linkPattern) {
-            List<Map<?, ?>> mails = to(email, subject);
-            if (mails.isEmpty()) {
-                throw new AssertionError("no mail \"" + subject + "\" to " + email);
-            }
+            List<Map<?, ?>> mails = await(email, subject);
             Matcher link = linkPattern.matcher(text(mails.get(0)));
             if (!link.find()) {
                 throw new AssertionError("no link in the mail \"" + subject + "\" to " + email);

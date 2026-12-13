@@ -22,12 +22,14 @@ import com.example.apimedlink.repository.UserRepository;
 import com.example.apimedlink.service.EmailTokenService;
 import com.example.apimedlink.service.KeycloakAdminService;
 import com.example.apimedlink.service.KeycloakUser;
+import com.example.apimedlink.service.VerificationEmailOutbox;
 import jakarta.mail.Multipart;
 import jakarta.mail.Part;
 import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Instant;
 import java.util.HexFormat;
 import java.util.UUID;
 import java.util.regex.Matcher;
@@ -44,16 +46,21 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mail.MailSendException;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
 /** Endpoints 3 and 4 (plan.md §4): POST /api/auth/verify-email and /verify-email/resend. */
-@SpringBootTest
+@SpringBootTest(properties = "app.mail.verification-outbox-interval-ms=3600000")
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
+@Sql(statements = "DELETE FROM verification_email_outbox", executionPhase = Sql.ExecutionPhase.AFTER_TEST_METHOD)
 class EmailVerificationControllerTest {
 
     static final String RESEND_MESSAGE = "Si un compte non vérifié existe pour cet e-mail, un nouveau lien a été envoyé.";
+
+    @Autowired
+    VerificationEmailOutbox outbox;
 
     @Autowired
     MockMvc mvc;
@@ -210,6 +217,7 @@ class EmailVerificationControllerTest {
         resend(email).andExpect(status().isAccepted());
         resend(email).andExpect(status().isAccepted());
 
+        outbox.runDue(Instant.now());
         verify(mailSender).send(any(MimeMessage.class)); // once
     }
 
@@ -236,6 +244,7 @@ class EmailVerificationControllerTest {
 
     private MimeMessage sentMail() {
         ArgumentCaptor<MimeMessage> captor = ArgumentCaptor.forClass(MimeMessage.class);
+        outbox.runDue(Instant.now());
         verify(mailSender).send(captor.capture());
         return captor.getValue();
     }

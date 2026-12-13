@@ -2,6 +2,7 @@ package com.example.apimedlink.functional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 
 import com.example.apimedlink.TestcontainersConfiguration;
@@ -24,11 +25,13 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mail.MailSendException;
 import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mail.javamail.JavaMailSenderImpl;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
-@SpringBootTest
+@SpringBootTest(properties = {"app.mail.verification-outbox-interval-ms=3600000",
+        "spring.datasource.hikari.maximum-pool-size=2"})
 @Import(TestcontainersConfiguration.class)
 class VerificationOutboxFunctionalTest {
 
@@ -63,8 +66,16 @@ class VerificationOutboxFunctionalTest {
         String email = "smtp-recovery-" + UUID.randomUUID() + "@example.com";
         var mailbox = new FunctionalTestBase.Mailbox();
 
-        doThrow(new MailSendException("synthetic temporary SMTP failure")).doCallRealMethod()
-                .when(smtp).send(any(MimeMessage.class));
+        JavaMailSenderImpl unavailableRelay = new JavaMailSenderImpl();
+        unavailableRelay.setHost(FunctionalTestBase.MAILPIT.getHost());
+        // Target the disposable container's HTTP port to force a real network-level SMTP timeout.
+        unavailableRelay.setPort(FunctionalTestBase.MAILPIT.getMappedPort(8025));
+        unavailableRelay.getJavaMailProperties().setProperty("mail.smtp.timeout", "300");
+        unavailableRelay.getJavaMailProperties().setProperty("mail.smtp.connectiontimeout", "300");
+        doAnswer(invocation -> {
+            unavailableRelay.send(invocation.getArgument(0, MimeMessage.class));
+            return null;
+        }).doCallRealMethod().when(smtp).send(any(MimeMessage.class));
         UUID id = register(email);
         assertThat(db.queryForObject("""
                 SELECT status FROM verification_email_outbox WHERE user_id = ?
@@ -72,6 +83,9 @@ class VerificationOutboxFunctionalTest {
         assertThat(db.queryForObject("""
                 SELECT sealed_payload FROM verification_email_outbox WHERE user_id = ?
                 """, byte[].class, id)).isNotEmpty();
+        outbox.runDue(Instant.now());
+        assertThat(db.queryForObject("select attempts from verification_email_outbox where user_id = ?",
+                Integer.class, id)).isEqualTo(1);
         assertThat(mailbox.to(email)).isEmpty();
 
         outbox.runDue(Instant.now().plusSeconds(120));

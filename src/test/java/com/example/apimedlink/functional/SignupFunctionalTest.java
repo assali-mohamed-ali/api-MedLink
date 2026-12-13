@@ -97,7 +97,7 @@ class SignupFunctionalTest extends FunctionalTestBase {
         assertThat(second.body()).as("same body: nothing tells the email is taken").isEqualTo(first.body()).isEqualTo(CREATED);
         assertThat(keycloakUsersWith(email)).hasSize(1);
         assertThat(mailbox.to(email, WARNING_SUBJECT)).as("the real owner is told").hasSize(1);
-        assertThat(mailbox.to(email, "Confirmez votre adresse e-mail MedLink")).as("no second verification mail").hasSize(1);
+        assertThat(mailbox.await(email, Mailbox.VERIFICATION_SUBJECT)).as("no second verification mail").hasSize(1);
     }
 
     @Test
