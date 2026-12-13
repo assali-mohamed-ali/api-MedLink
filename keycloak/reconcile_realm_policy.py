@@ -4,6 +4,8 @@ import hashlib
 import hmac
 import json
 import os
+import socket
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.error import URLError
 from urllib.parse import urlsplit
@@ -52,6 +54,26 @@ class RealmAdmin:
 
 def digest(encoded):
     return hashlib.sha256(encoded).hexdigest()
+
+
+def acquire_lock(path, plan_digest):
+    """Take an exclusive operator lease; a second apply or rollback must refuse."""
+    lease = {"host": socket.gethostname(), "pid": os.getpid(),
+             "started": datetime.now(timezone.utc).isoformat(), "planSha256": plan_digest}
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return None
+    with os.fdopen(fd, "wb") as output:
+        output.write(json.dumps(lease, sort_keys=True).encode())
+    return path
+
+
+def release_lock(path):
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
 
 
 def current_values(realm, fields, baseline):
@@ -110,7 +132,10 @@ def main():
         command = commands.add_parser(name)
         command.add_argument("file", type=Path)
         command.add_argument("--approved-sha256", required=True)
+        command.add_argument("--lock-file", type=Path, required=True,
+                             help="exclusive maintenance lease, on the authorized operator host")
     args = parser.parse_args()
+    lock = None
     try:
         admin = RealmAdmin(args.origin, os.environ["MEDLINK_KEYCLOAK_OPERATOR_TOKEN"])
         baseline = json.loads(BASELINE.read_text(encoding="utf-8"))
@@ -125,6 +150,10 @@ def main():
             encoded = args.file.read_bytes()
             if not hmac.compare_digest(digest(encoded), args.approved_sha256):
                 raise ValueError("Plan approval digest mismatch")
+            lock = acquire_lock(args.lock_file, digest(encoded))
+            if lock is None:
+                print(json.dumps({"status": "locked"}))
+                return 1
             plan = json.loads(encoded)
             status = execute(admin, baseline, plan, rollback=args.mode == "rollback")
         print(json.dumps({"status": status, "sha256": digest(encoded), "fields": sorted(plan["after"])}))
@@ -133,6 +162,9 @@ def main():
         # Neither provider responses nor snapshot values enter logs.
         print(json.dumps({"status": "refused_or_unverified"}))
         return 1
+    finally:
+        if lock is not None:
+            release_lock(lock)
 
 
 if __name__ == "__main__":

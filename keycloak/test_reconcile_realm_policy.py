@@ -1,8 +1,11 @@
 import json
+import os
+import tempfile
 import unittest
+from pathlib import Path
 
 from check_realm_drift import BASELINE
-from reconcile_realm_policy import execute, make_plan
+from reconcile_realm_policy import acquire_lock, execute, make_plan, release_lock
 
 
 class PrivateRealm:
@@ -50,6 +53,29 @@ class ReconcileRealmPolicyTest(unittest.TestCase):
         del self.realm.policy["failureFactor"]
         with self.assertRaises(KeyError):
             make_plan(self.realm, self.baseline, ["failureFactor"])
+
+    def test_exclusive_lease_refuses_a_second_operator_and_is_released(self):
+        with tempfile.TemporaryDirectory() as directory:
+            lock = str(Path(directory) / "maintenance.lock")
+            first = acquire_lock(lock, "a" * 64)
+            self.assertEqual(lock, first)
+            self.assertEqual(0o600, os.stat(lock).st_mode & 0o777)
+            self.assertIsNone(acquire_lock(lock, "b" * 64))
+            release_lock(lock)
+            self.assertIsNotNone(acquire_lock(lock, "b" * 64))
+            release_lock(lock)
+
+    def test_a_concurrent_change_to_another_managed_field_is_not_overwritten(self):
+        plan = make_plan(self.realm, self.baseline, ["failureFactor"])
+        other = sorted(field for field in self.realm.policy
+                       if field not in {"realm", "id", "failureFactor"}
+                       and type(self.realm.policy[field]) is type(self.baseline.get(field)))
+        self.assertTrue(other, "the synthetic realm needs another managed field")
+        field = other[0]
+        changed = not self.realm.policy[field] if isinstance(self.realm.policy[field], bool) else self.realm.policy[field]
+        self.realm.policy[field] = changed
+        execute(self.realm, self.baseline, plan)
+        self.assertEqual(changed, self.realm.policy[field])
 
     def test_refuses_changes_to_approved_targets_and_failed_readback(self):
         plan = make_plan(self.realm, self.baseline, ["failureFactor"])

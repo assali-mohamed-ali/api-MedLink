@@ -52,13 +52,23 @@ python3 keycloak/reconcile_realm_policy.py --origin "$KEYCLOAK_PRIVATE_ORIGIN" \
 ```
 
 Inspect the before and after values privately. Record the plan's printed SHA-256 in the change approval, then apply
-using that exact digest. The tool checks the endpoint, realm identity, and current field values before writing.
+using that exact digest. Apply and rollback require an exclusive lease file on the authorized maintenance host and
+refuse while another lease exists.
 
 ```sh
 python3 keycloak/reconcile_realm_policy.py --origin "$KEYCLOAK_PRIVATE_ORIGIN" \
-  apply /private/medlink-policy.json --approved-sha256 "$APPROVED_PLAN_SHA256"
+  apply /private/medlink-policy.json --approved-sha256 "$APPROVED_PLAN_SHA256" \
+  --lock-file /run/medlink/keycloak-policy.lock
 ```
+
+The lease is the mechanical exclusion for concurrent tool runs. The maintenance window remains the control for
+console or API changes made by another administrator: the Keycloak admin API has no supported conditional update
+for a realm representation, so the tool cannot atomically compare-and-swap the selected fields. Freeze other
+administrator changes for the window, take the backup first, and record who was on duty. The tool still re-reads
+the realm and refuses a plan whose approved fields changed before the write; a change to a different managed field
+is left untouched. If a write is interrupted, inspect the realm and the lease before repeating it.
 
 Keep the plan private. Use its digest, status, and reported field names in the operations record. If the command
 fails or is interrupted, read the realm before deciding whether to repeat the command. An approved rollback uses
-`rollback` with the same plan and digest. Apply and rollback both verify the resulting values.
+`rollback` with the same plan and digest and the same lease. Apply and rollback both verify the resulting values.
+The lock is released when the command exits.
