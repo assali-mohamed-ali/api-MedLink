@@ -49,16 +49,36 @@ successful exit prints the release manifest identifier. See the
 [GitHub attestation reference](https://cli.github.com/manual/gh_attestation_verify)
 and [Cosign signature verification](https://docs.sigstore.dev/cosign/verifying/verify/).
 
-## Partial rollout and rollback
+## Coordinated rollout and rollback
 
-The API and Dashboard staging workflows can roll out independently. A partial rollout
-requires an operator to freeze new runs and record both actual running digests before
-recovery. For a rollback, verify the previous matched pair and check that it can read
-the current Flyway schema and work with the current realm contract. Reapply each
-component using its prior digest and corresponding private configuration. Read both
-images back, verify health, and rerun authenticated staging acceptance. Keep separate
-records of the failed rollout and its recovery.
+`deploy/release/coordinate.py` runs a verified pair as one locked operation. Put its
+lock and state files on storage shared by every release runner, so two runners cannot
+deploy different pairs at the same time. The operator-owned plan is JSON: each
+component has `deploy`, `read` and optional `rollback` argv lists, with `{image}`
+substituted inside an argument and no shell evaluation. A `read` command must print
+exactly the running immutable image reference, ideally through
+`deploy/release/read-running-image.sh`.
 
-The deployment workflows target staging. Fully automated cross-host locking, recovery
-and paired rollback remain open. The signed acceptance report and live verification
-require the authorized staging and release operators.
+```sh
+python3 deploy/release/coordinate.py release.json --evidence acceptance.json \
+  --bundle release.sigstore.json --trusted-key /secure/approved-release.pub \
+  --plan /secure/staging-rollout.json \
+  --lock /shared/medlink-release.lock --state /shared/medlink-release-state.json
+```
+
+The coordinator acquires the shared lock, re-verifies the signed pair under it, reads
+both prior images, deploys the API first and then the Dashboard, and requires an exact
+digest readback after each. If either deployment or readback fails, it rolls back the
+attempted components in reverse order and reads each previous digest back. Its state
+file records `succeeded`, `rolled_back` or `manual_recovery` with prior, target and
+running references. A failed rollback is never reported as recovered. Flyway and
+Keycloak remain forward-compatible responsibilities: the API migration must run before
+the Dashboard release, and a rollback is attempted only when the previous API can read
+the current schema and realm contract. Otherwise stop and use the recorded previous
+pair under the operator change process. Rerun authenticated staging acceptance after
+any recovery.
+
+The deployment workflows still target staging separately; the coordinator is the
+documented production-grade gate and is exercised offline in CI. The signed acceptance
+report, shared lock/state storage and live readbacks still require the authorized
+staging and release operators.

@@ -75,6 +75,9 @@ jobs:
       - name: Check exact release-pair evidence matching
         run: python3 -B -m unittest discover -s deploy/test -p test_release_pair.py
 
+      - name: Test locked paired rollout, readback and rollback
+        run: python3 -B -m unittest discover -s deploy/test -p test_coordinate.py
+
       # GitHub #67: backup and restore refuse unsafe use, encrypt, never leak the passphrase (offline, real gpg).
       - name: Test the database backup and restore scripts
         run: bash scripts/db-backup.test.sh
@@ -170,7 +173,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: assali-mohamed-ali/medlink-dashboard
-          ref: 08a2f223dc4a4f5f7652952e54f01026872ccff7
+          ref: 45b4c00a23d212e321194242a03dac687e54b622
           path: paired-dashboard
           persist-credentials: false
 
