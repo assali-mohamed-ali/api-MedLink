@@ -17,6 +17,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.example.apimedlink.TestcontainersConfiguration;
 import com.example.apimedlink.exception.EmailTakenException;
+import com.example.apimedlink.model.Patient;
+import com.example.apimedlink.repository.PatientRepository;
 import com.example.apimedlink.security.Roles;
 import com.example.apimedlink.service.KeycloakAdminService;
 import com.example.apimedlink.service.KeycloakUser;
@@ -24,6 +26,7 @@ import com.example.apimedlink.service.KeycloakUserPage;
 import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
 import jakarta.persistence.EntityNotFoundException;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -47,6 +50,9 @@ class AdminUserControllerTest {
 
     @Autowired
     MockMvc mvc;
+
+    @Autowired
+    PatientRepository patients;
 
     @MockitoBean
     KeycloakAdminService keycloak;
@@ -98,6 +104,48 @@ class AdminUserControllerTest {
     }
 
     @Test
+    void listDistinguishesRegisteredPatientsFromIdentityOnlyAccounts() throws Exception {
+        Patient registered = new Patient("Patient", "Synthétique", LocalDate.of(1990, 1, 1), null, null);
+        registered.setId(keycloakId);
+        registered.setEmail(email);
+        registered.setUsername(email);
+        patients.saveAndFlush(registered);
+
+        KeycloakUser withProfile = new KeycloakUser(keycloakId, email, "Patient", "Synthétique", true, true);
+        KeycloakUser identityOnly = new KeycloakUser(UUID.randomUUID(), "other-" + email, "Patient", "Dev", true, true);
+        when(keycloak.searchUsers("patient", 0, 20)).thenReturn(new KeycloakUserPage(List.of(
+                new KeycloakUserPage.Entry(withProfile, "/patients"),
+                new KeycloakUserPage.Entry(identityOnly, "/patients")), 2));
+
+        asStaff(get("/api/admin/users").param("search", "patient"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(2))
+                .andExpect(jsonPath("$.items[0].hasPatientProfile").value(true))
+                .andExpect(jsonPath("$.items[1].hasPatientProfile").value(false));
+    }
+
+    @Test
+    void listReportsProfilePresenceEvenWhenKeycloakRolesDisagree() throws Exception {
+        Patient registered = new Patient("Patient", "Synthétique", LocalDate.of(1990, 1, 1), null, null);
+        registered.setId(keycloakId);
+        registered.setEmail(email);
+        registered.setUsername(email);
+        patients.saveAndFlush(registered);
+
+        KeycloakUser withProfile = new KeycloakUser(keycloakId, email, "Patient", "Synthétique", true, true);
+        KeycloakUser staffOnly = new KeycloakUser(UUID.randomUUID(), "staff-" + email, "Staff", "Dev", true, true);
+        when(keycloak.searchUsers("", 0, 20)).thenReturn(new KeycloakUserPage(List.of(
+                new KeycloakUserPage.Entry(withProfile, List.of("/practitioners", "/administrative-staff")),
+                new KeycloakUserPage.Entry(staffOnly, "/administrative-staff")), 2));
+
+        asStaff(get("/api/admin/users"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].ambiguousRole").value(true))
+                .andExpect(jsonPath("$.items[0].hasPatientProfile").value(true))
+                .andExpect(jsonPath("$.items[1].hasPatientProfile").value(false));
+    }
+
+    @Test
     void aPageSizeOutOfRangeIsRefused() throws Exception {
         asStaff(get("/api/admin/users").param("size", "0"))
                 .andExpect(status().isBadRequest())
@@ -113,6 +161,7 @@ class AdminUserControllerTest {
                 .andExpect(jsonPath("$.id").value(keycloakId.toString()))
                 .andExpect(jsonPath("$.email").value(email))
                 .andExpect(jsonPath("$.role").value("ADMINISTRATIVE_STAFF"))
+                .andExpect(jsonPath("$.hasPatientProfile").value(false))
                 .andExpect(jsonPath("$.emailVerified").value(false));
 
         verify(keycloak).createUser(email, email, "Karim", "Mansour", "/administrative-staff");

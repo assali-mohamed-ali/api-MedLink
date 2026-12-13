@@ -61,7 +61,7 @@ public class AdminUserController {
     @PreAuthorize("hasRole('" + Roles.ADMINISTRATIVE_STAFF + "')")
     @ResponseStatus(HttpStatus.CREATED)
     public AdminUserDto create(@Valid @RequestBody CreateUserRequest body) {
-        return AdminUserMapper.toDto(admin.create(body.email(), body.firstName(), body.lastName(), body.role(),
+        return AdminUserMapper.toCreatedStaffDto(admin.create(body.email(), body.firstName(), body.lastName(), body.role(),
                 body.specialtyId(), body.clinicIds()));
     }
 
