@@ -118,12 +118,13 @@ grep -q 'add-mask' "$ACTION" && pass "the secret values are masked in the logs" 
 grep -q 'render-env.py env' "$ACTION" && grep -q 'render-env.py backup' "$ACTION" && pass "the action renders .env and .backup.env" || fail "render not called"
 grep -q 'docker-compose.server.yml' "$ACTION" && pass "the action uses the server overlay" || fail "overlay not used"
 grep -q 'scripts/db-backup.sh' "$ACTION" && grep -q 'scripts/db-restore.sh' "$ACTION" && pass "the backup scripts reach the host" || fail "backup scripts not copied"
-grep -q 'exec -T postgres bash -s < docker/postgres/initdb/10-app-role.sh' "$ACTION" &&
+grep -q 'exec -T postgres bash -s <' "$ROOT/deploy/install-compose-config.sh" &&
     pass "the role script cannot swallow the rest of the rollout" || fail "compose exec reads the rollout script from stdin"
 grep -q '^  deploy-staging:' "$CD" && pass "CD has a staging deploy" || fail "no deploy-staging job"
-[ "$(grep -c 'id-token: write' "$CD")" -ge 3 ] && pass "the deploy jobs may request an OIDC token" || fail "id-token permission missing on a deploy job"
-grep -q 'vault_role: api-staging' "$CD" && grep -q 'vault_role: api-production' "$CD" && pass "each environment uses its own Vault role" || fail "Vault roles"
-# A manual staging run from master, main or staging builds and publishes the image: the staging deploy must then run too
+[ "$(grep -c 'id-token: write' "$CD")" -ge 2 ] && pass "the deploy jobs may request an OIDC token" || fail "id-token permission missing on a deploy job"
+grep -q 'vault_role: api-staging' "$CD" && ! grep -q 'vault_role: api-production' "$CD" &&
+    pass "staging deployment uses the staging Vault role" || fail "unexpected Vault deployment role"
+# A manual dispatch must build and deploy from the same staging ref.
 job_if() { awk -v job="  $1:" '$0 == job { f = 1; next } f && /^  [a-z-]+:$/ { exit } f && /^    if:/ { print; exit }' "$CD"; }
 dispatch_refs() { grep -oE "inputs\.target == 'staging' && \([^)]*\)|inputs\.target == 'staging' && github\.ref == '[^']*'" | grep -oE "refs/heads/[a-z]+" | sort -u | tr '\n' ' '; }
 build_refs="$(job_if build-and-scan | dispatch_refs)"
@@ -132,12 +133,11 @@ deploy_refs="$(job_if deploy-staging | dispatch_refs)"
     pass "a manual staging run deploys from the same branches it builds from ($build_refs)" ||
     fail "manual staging run: builds from [$build_refs] but deploys from [$deploy_refs]"
 grep -q '^  smoke-staging:' "$CD" && pass "CD smoke-tests staging" || fail "no staging smoke job"
-grep -q '^  wait-for-frontend-staging:' "$CD" && pass "CD waits for the dashboard staging jobs" || fail "no cross-repository gate"
-grep -q -- '--job deploy-staging' "$CD" && grep -q -- '--job smoke-staging' "$CD" &&
-    pass "the gate checks both staging jobs" || fail "the gate does not check both jobs"
-grep -q '^  deploy-prod-from-staging:' "$CD" && pass "CD deploys production from the staging digest" || fail "no automatic production job"
-grep -q "vars.AUTO_DEPLOY_PROD != 'false'" "$CD" && pass "automatic production is on unless disabled" || fail "missing AUTO_DEPLOY_PROD switch"
-grep -q "vars.AUTO_DEPLOY_PROD == 'false'" "$CD" && pass "the legacy promotion is switch-gated" || fail "legacy promotion not gated"
+if grep -Eq '^  (deploy-prod|promote-staging-to-prod)|^[[:space:]]+environment: production|wait-for-staging.sh' "$CD"; then
+    fail "the release workflow still permits an independent production path"
+else
+    pass "production rollout stays disabled and loose cross-repository matching is unused"
+fi
 grep -q 'cancel-in-progress: false' "$CD" && pass "a newer run cannot cancel a deployment" || fail "concurrency cancels deployments"
 
 echo

@@ -2,16 +2,12 @@ name: CD
 
 # Release lifecycle: verify, build once, scan the exact image, generate an SBOM,
 # publish by digest, attest/sign, verify before deployment, then deploy by digest.
-# A staging push deploys and smoke-tests both repositories; when both staging jobs pass,
-# the same verified digest goes to production unless AUTO_DEPLOY_PROD=false.
-# Tags keep the legacy Release Please path. No Kubernetes or Argo CD.
+# Staging is the only deployment target. Release tags retain build and scan checks.
 
 on:
   pull_request:
     branches: [master, main, staging, prod]
   push:
-    # A direct push to prod is never deployed. Production starts only from
-    # a Release Please tag after a tested release PR has merged.
     branches: [staging]
     tags: ['v*']
   workflow_dispatch:
@@ -21,7 +17,7 @@ on:
         required: true
         default: staging
         type: choice
-        options: [staging, production]
+        options: [staging]
 
 permissions:
   contents: read
@@ -33,7 +29,7 @@ concurrency:
 jobs:
   build-and-scan:
     name: Verify, build and scan exact image
-    if: github.event_name == 'pull_request' || (github.event_name == 'push' && (github.ref == 'refs/heads/staging' || (startsWith(github.ref, 'refs/tags/v') && vars.ENABLE_AUTO_PROMOTION == 'true'))) || (github.event_name == 'workflow_dispatch' && ((inputs.target == 'staging' && github.ref == 'refs/heads/staging') || (inputs.target == 'production' && vars.ENABLE_AUTO_PROMOTION == 'true' && startsWith(github.ref, 'refs/tags/v'))))
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && (github.ref == 'refs/heads/staging' || (startsWith(github.ref, 'refs/tags/v') && vars.ENABLE_AUTO_PROMOTION == 'true'))) || (github.event_name == 'workflow_dispatch' && inputs.target == 'staging' && github.ref == 'refs/heads/staging')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -115,7 +111,7 @@ jobs:
   publish-and-attest:
     name: Publish and attest the scanned image
     needs: [build-and-scan, runner-container-test]
-    if: (github.event_name == 'push' && (github.ref == 'refs/heads/staging' || (startsWith(github.ref, 'refs/tags/v') && vars.ENABLE_AUTO_PROMOTION == 'true'))) || (github.event_name == 'workflow_dispatch' && ((inputs.target == 'staging' && github.ref == 'refs/heads/staging') || (inputs.target == 'production' && vars.ENABLE_AUTO_PROMOTION == 'true' && startsWith(github.ref, 'refs/tags/v'))))
+    if: (github.event_name == 'push' && (github.ref == 'refs/heads/staging' || (startsWith(github.ref, 'refs/tags/v') && vars.ENABLE_AUTO_PROMOTION == 'true'))) || (github.event_name == 'workflow_dispatch' && inputs.target == 'staging' && github.ref == 'refs/heads/staging')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -264,87 +260,6 @@ jobs:
         if: always()
         run: docker compose --file compose.yaml --profile full down --volumes --remove-orphans
 
-  # Legacy release path, used only with AUTO_DEPLOY_PROD=false. The default path
-  # deploys the verified staging digest to production after both staging gates.
-  # PROMOTION_TOKEN is a fine-grained PAT so the resulting PR workflows run.
-  promote-staging-to-prod:
-    name: Promote staging to prod
-    needs: runner-container-test
-    if: github.event_name == 'push' && github.ref == 'refs/heads/staging' && vars.ENABLE_AUTO_PROMOTION == 'true' && vars.AUTO_DEPLOY_PROD == 'false'
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    permissions:
-      contents: read
-      pull-requests: write
-    env:
-      GH_TOKEN: ${{ secrets.PROMOTION_TOKEN }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Find staged commits not yet in prod
-        id: diff
-        run: |
-          set -euo pipefail
-          git fetch origin prod staging
-          # Compare trees, not only commit counts: the automatic prod -> staging
-          # version-sync PR may add a merge commit with an identical tree.
-          if git diff --quiet origin/prod origin/staging --; then
-            echo "ahead=0" >> "$GITHUB_OUTPUT"
-            echo "Staging and prod have identical content; no promotion needed."
-          else
-            echo "ahead=1" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Validate the promotion token
-        if: steps.diff.outputs.ahead != '0'
-        run: |
-          test -n "$GH_TOKEN" || {
-            echo "::error::Add repository secret PROMOTION_TOKEN (GitHub App token or fine-grained PAT: Contents and Pull requests read/write; Issues read/write for Release Please)."
-            exit 1
-          }
-
-      - name: Create or update the staging -> prod PR, wait for checks, then merge
-        if: steps.diff.outputs.ahead != '0'
-        env:
-          GH_TOKEN: ${{ secrets.PROMOTION_TOKEN }}
-        run: |
-          set -euo pipefail
-          SUBJECTS="$(git log --format='%s' origin/prod..origin/staging)"
-          BODIES="$(git log --format='%B' origin/prod..origin/staging)"
-          if grep -Eq 'BREAKING CHANGE:|^[[:space:]]*[[:alnum:]]+(\([^)]*\))?!:' <<< "$BODIES"; then
-            TITLE='feat!: promote staging to prod'
-          elif grep -Eq '^feat(\([^)]*\))?:' <<< "$SUBJECTS"; then
-            TITLE='feat: promote staging to prod'
-          elif grep -Eq '^fix(\([^)]*\))?:' <<< "$SUBJECTS"; then
-            TITLE='fix: promote staging to prod'
-          else
-            TITLE='chore: promote staging to prod'
-          fi
-
-          PR_NUMBER="$(gh pr list --repo "$GITHUB_REPOSITORY" --base prod --head staging --state open --json number --jq '.[0].number // empty')"
-          if [ -z "$PR_NUMBER" ]; then
-            gh pr create --repo "$GITHUB_REPOSITORY" --base prod --head staging \
-              --title "$TITLE" \
-              --body "$(printf '%s\n' \
-                "Automated promotion after the runner-based container stack and smoke tests passed. The promotion job waits for this PR's CI and security checks before merging." \
-                "" \
-                "## Utilisation de l'IA" \
-                "" \
-                "- [x] Cette PR n'utilise pas d'outils d'IA générative." \
-                "- [ ] J'ai utilisé des outils d'IA générative pour contribuer à cette PR." \
-                "- [ ] Je confirme avoir relu, compris et validé les modifications proposées par l'IA.")"
-            PR_NUMBER="$(gh pr list --repo "$GITHUB_REPOSITORY" --base prod --head staging --state open --json number --jq '.[0].number // empty')"
-          else
-            gh pr edit "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --title "$TITLE"
-          fi
-          test -n "$PR_NUMBER" || { echo "::error::Unable to find/create the staging -> prod PR"; exit 1; }
-
-          # PROMOTION_TOKEN ensures the PR workflows start automatically.
-          gh pr checks "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --watch --fail-fast
-          gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --merge
-
   deploy-staging:
     needs: publish-and-attest
     if: (github.event_name == 'push' && github.ref == 'refs/heads/staging') || (github.event_name == 'workflow_dispatch' && inputs.target == 'staging' && github.ref == 'refs/heads/staging')
@@ -421,147 +336,3 @@ jobs:
             echo "::error::The CSRF bootstrap endpoint did not set XSRF-TOKEN";
             exit 1;
           }
-
-  wait-for-frontend-staging:
-    needs: smoke-staging
-    if: success() && ((github.event_name == 'push' && github.ref == 'refs/heads/staging') || (github.event_name == 'workflow_dispatch' && inputs.target == 'staging' && github.ref == 'refs/heads/staging'))
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Wait for the dashboard staging deploy and smoke test
-        env:
-          CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
-        run: |
-          bash .github/scripts/wait-for-staging.sh \
-            --repository assali-mohamed-ali/medlink-dashboard \
-            --workflow container-security.yml \
-            --job deploy-staging \
-            --job smoke-staging \
-            --timeout 1800 \
-            --interval 30 \
-            --token "$CROSS_REPO_TOKEN"
-
-  deploy-prod-from-staging:
-    needs: [publish-and-attest, wait-for-frontend-staging]
-    if: success() && vars.AUTO_DEPLOY_PROD != 'false' && ((github.event_name == 'push' && github.ref == 'refs/heads/staging') || (github.event_name == 'workflow_dispatch' && inputs.target == 'staging' && github.ref == 'refs/heads/staging'))
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    environment: production
-    permissions:
-      contents: read
-      packages: read
-      id-token: write # the OIDC token that logs in to Vault
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Log in to GHCR for signature verification
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Install Cosign
-        uses: sigstore/cosign-installer@v4.1.2
-
-      - name: Verify image signature before deployment
-        env:
-          IMAGE: ${{ needs.publish-and-attest.outputs.image }}
-        run: |
-          test -n "$IMAGE"
-          cosign verify --certificate-identity-regexp '^https://github.com/assali-mohamed-ali/api-MedLink/.github/workflows/cd.yml@refs/(heads/(master|main|staging|prod)|tags/v.*)$' --certificate-oidc-issuer https://token.actions.githubusercontent.com "$IMAGE"
-
-      - name: Deploy the verified immutable image
-        uses: ./.github/actions/deploy-compose
-        with:
-          host: ${{ vars.DEPLOY_HOST || '13.50.114.144' }}
-          user: ${{ vars.DEPLOY_USER || 'deploy' }}
-          path: ${{ vars.DEPLOY_PATH || '/opt/medlink/api' }}
-          health_url: ${{ vars.DEPLOY_HEALTH_URL || 'https://56.228.94.12.sslip.io/readyz' }}
-          ssh_key: ${{ secrets.DEPLOY_SSH_KEY }}
-          known_hosts: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
-          settings_file: deploy/env/production.env
-          vault_addr: https://56.228.74.131.sslip.io
-          vault_role: api-production
-          vault_path: prod/api
-          image: ${{ needs.publish-and-attest.outputs.image }}
-          ghcr_token: ${{ secrets.GITHUB_TOKEN }}
-
-  smoke-prod-from-staging:
-    needs: deploy-prod-from-staging
-    if: success()
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Check liveness, readiness and CSRF bootstrap
-        env:
-          BASE_URL: ${{ vars.PRODUCTION_PUBLIC_URL || 'https://56.228.94.12.sslip.io' }}
-        run: |
-          set -euo pipefail
-          test -n "$BASE_URL"
-          live="$(curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$BASE_URL/livez")"
-          grep -q '"status":"UP"' <<<"$live"
-          ready="$(curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$BASE_URL/readyz")"
-          grep -q '"status":"UP"' <<<"$ready"
-
-          headers="$(mktemp)"
-          trap 'rm -f "$headers"' EXIT
-          status="$(curl --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 \
-            --dump-header "$headers" --output /dev/null --write-out '%{http_code}' \
-            "$BASE_URL/api/auth/csrf")"
-          test "$status" = "204" || {
-            echo "::error::Expected $BASE_URL/api/auth/csrf to return 204, got $status";
-            exit 1;
-          }
-          grep -qi '^set-cookie: XSRF-TOKEN=' "$headers" || {
-            echo "::error::The CSRF bootstrap endpoint did not set XSRF-TOKEN";
-            exit 1;
-          }
-
-  deploy-prod:
-    needs: publish-and-attest
-    if: vars.ENABLE_AUTO_PROMOTION == 'true' && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.target == 'production' && startsWith(github.ref, 'refs/tags/v')))
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    environment: production
-    permissions:
-      contents: read
-      packages: read
-      id-token: write # the OIDC token that logs in to Vault
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Log in to GHCR for signature verification
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Install Cosign
-        uses: sigstore/cosign-installer@v4.1.2
-
-      - name: Verify image signature before deployment
-        env:
-          IMAGE: ${{ needs.publish-and-attest.outputs.image }}
-        run: |
-          test -n "$IMAGE"
-          cosign verify --certificate-identity-regexp '^https://github.com/assali-mohamed-ali/api-MedLink/.github/workflows/cd.yml@refs/(heads/(master|main|staging|prod)|tags/v.*)$' --certificate-oidc-issuer https://token.actions.githubusercontent.com "$IMAGE"
-
-      - name: Deploy the verified immutable image
-        uses: ./.github/actions/deploy-compose
-        with:
-          host: ${{ vars.DEPLOY_HOST || '13.50.114.144' }}
-          user: ${{ vars.DEPLOY_USER || 'deploy' }}
-          path: ${{ vars.DEPLOY_PATH || '/opt/medlink/api' }}
-          health_url: ${{ vars.DEPLOY_HEALTH_URL || 'https://56.228.94.12.sslip.io/readyz' }}
-          ssh_key: ${{ secrets.DEPLOY_SSH_KEY }}
-          known_hosts: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
-          settings_file: deploy/env/production.env
-          vault_addr: https://56.228.74.131.sslip.io
-          vault_role: api-production
-          vault_path: prod/api
-          image: ${{ needs.publish-and-attest.outputs.image }}
-          ghcr_token: ${{ secrets.GITHUB_TOKEN }}

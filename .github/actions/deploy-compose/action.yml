@@ -183,82 +183,24 @@ runs:
         printf '%s' "$GHCR_TOKEN" | ssh "${SSH_OPTS[@]}" "$DEPLOY_USER@$DEPLOY_HOST" \
           "docker login ghcr.io -u '$GHCR_USER' --password-stdin"
 
-    - name: Validate and activate the candidate configuration
-      shell: bash
-      env:
-        DEPLOY_HOST: ${{ inputs.host }}
-        DEPLOY_USER: ${{ inputs.user }}
-        DEPLOY_PATH: ${{ inputs.path }}
-        CANDIDATE_PATH: ${{ steps.candidate.outputs.path }}
-      run: |
-        set -euo pipefail
-        SSH_OPTS=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -i "$HOME/.ssh/deploy_key")
-        ssh "${SSH_OPTS[@]}" "$DEPLOY_USER@$DEPLOY_HOST" \
-          "docker compose --project-directory '$CANDIDATE_PATH' --env-file '$CANDIDATE_PATH/.env' \
-           -f '$CANDIDATE_PATH/docker-compose.yml' -f '$CANDIDATE_PATH/docker-compose.server.yml' pull app"
-        ssh "${SSH_OPTS[@]}" "$DEPLOY_USER@$DEPLOY_HOST" \
-          "bash -s -- '$DEPLOY_PATH' '$CANDIDATE_PATH'" < deploy/install-compose-config.sh
-
-    - name: Roll out the previously pulled API container
+    - name: Activate, roll out and verify the API under the host lock
       id: rollout
       shell: bash
       env:
         DEPLOY_HOST: ${{ inputs.host }}
         DEPLOY_USER: ${{ inputs.user }}
         DEPLOY_PATH: ${{ inputs.path }}
-      run: |
-        SSH_OPTS=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -i "$HOME/.ssh/deploy_key")
-        ssh "${SSH_OPTS[@]}" "$DEPLOY_USER@$DEPLOY_HOST" bash -s -- "$DEPLOY_PATH" <<'REMOTE'
-        set -euo pipefail
-        cd "$1"
-        compose() { docker compose --env-file .env -f docker-compose.yml -f docker-compose.server.yml "$@"; }
-        # The API connects as medlink_app (GitHub #57). The image creates that role only on an empty volume, so give it
-        # its login (APP_DB_PASSWORD) on every deploy, before the API starts. The script is safe to run again.
-        compose up -d --wait postgres
-        # Read the staged host file even when PostgreSQL retains an older bind mount.
-        compose exec -T postgres bash -s < docker/postgres/initdb/10-app-role.sh
-        compose up -d --no-build --remove-orphans app
-        REMOTE
-
-    - name: Verify the running image digest
-      shell: bash
-      env:
-        DEPLOY_HOST: ${{ inputs.host }}
-        DEPLOY_USER: ${{ inputs.user }}
-        DEPLOY_PATH: ${{ inputs.path }}
+        CANDIDATE_PATH: ${{ steps.candidate.outputs.path }}
         DEPLOY_IMAGE: ${{ inputs.image }}
-      run: |
-        SSH_OPTS=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -i "$HOME/.ssh/deploy_key")
-        running="$(ssh "${SSH_OPTS[@]}" "$DEPLOY_USER@$DEPLOY_HOST" bash -s -- "$DEPLOY_PATH" <<'REMOTE'
-        set -euo pipefail
-        cd "$1"
-        cid="$(docker compose --env-file .env -f docker-compose.yml -f docker-compose.server.yml ps -q app)"
-        test -n "$cid"
-        docker inspect --format '{{.Config.Image}}' "$cid"
-        REMOTE
-        )"
-        if [ "$running" != "$DEPLOY_IMAGE" ]; then
-          echo "::error::The running API image is '$running', expected '$DEPLOY_IMAGE'."
-          exit 1
-        fi
-        echo "The API is running $running"
-
-    - name: Check the health endpoint
-      shell: bash
-      env:
         DEPLOY_HEALTH_URL: ${{ inputs.health_url }}
       run: |
-        for attempt in $(seq 1 30); do
-          if body="$(curl -fsS --max-time 10 "$DEPLOY_HEALTH_URL")" &&
-            jq -e '.status == "UP"' >/dev/null <<<"$body"; then
-            echo "Health check passed: $DEPLOY_HEALTH_URL"
-            exit 0
-          fi
-          echo "Waiting for $DEPLOY_HEALTH_URL (attempt $attempt/30)..."
-          sleep 5
-        done
-        echo "::error::The deployed API did not become healthy at $DEPLOY_HEALTH_URL."
-        exit 1
+        set -euo pipefail
+        SSH_OPTS=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -i "$HOME/.ssh/deploy_key")
+        printf -v pull '%q ' docker compose --project-directory "$CANDIDATE_PATH" --env-file "$CANDIDATE_PATH/.env" \
+          -f "$CANDIDATE_PATH/docker-compose.yml" -f "$CANDIDATE_PATH/docker-compose.server.yml" pull app
+        ssh "${SSH_OPTS[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "$pull"
+        printf -v rollout '%q ' bash -s -- "$DEPLOY_PATH" "$CANDIDATE_PATH" "$DEPLOY_IMAGE" "$DEPLOY_HEALTH_URL"
+        ssh "${SSH_OPTS[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "$rollout" < deploy/install-compose-config.sh
 
     - name: Show the API logs on failure
       if: failure() && (steps.rollout.outcome == 'success' || steps.rollout.outcome == 'failure')

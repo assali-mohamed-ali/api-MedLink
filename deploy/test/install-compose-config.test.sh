@@ -10,7 +10,17 @@ export PATH="$work/bin:$PATH"
 export REAL_MOVE="$(command -v mv)"
 cat >"$work/bin/docker" <<'DOCKER'
 #!/usr/bin/env bash
-[[ "${*: -2}" == 'config --quiet' && "${INVALID_CONFIGURATION:-0}" == 0 ]]
+if [[ "${*: -2}" == 'config --quiet' ]]; then
+  [[ "${INVALID_CONFIGURATION:-0}" == 0 ]]
+elif [[ "$*" == *'ps -q app' ]]; then
+  printf '%s\n' fixture-container
+elif [[ "$*" == *'container inspect'* ]]; then
+  printf '%s %s\n' "$TEST_IMAGE" "$TEST_DIGEST"
+elif [[ "$*" == *'image inspect'* ]]; then
+  printf '%s\n' "$TEST_DIGEST"
+elif [[ "$*" == *'up -d --no-build --remove-orphans app' ]]; then
+  ! flock -n "$TEST_PROJECT/.medlink-config.lock" true
+fi
 DOCKER
 cat >"$work/bin/mv" <<'MOVE'
 #!/usr/bin/env bash
@@ -20,7 +30,20 @@ if [[ "${INTERRUPT_ACTIVATION:-0}" == 1 && "${*: -1}" == */docker-compose.server
 fi
 exec "$REAL_MOVE" "$@"
 MOVE
+cat >"$work/bin/curl" <<'CURL'
+#!/usr/bin/env bash
+if flock -n "$TEST_PROJECT/.medlink-config.lock" true; then exit 17; fi
+[[ "${FAIL_READINESS:-0}" == 0 ]] || exit 22
+printf '%s\n' '{"status":"UP"}'
+CURL
+cat >"$work/bin/sleep" <<'MOCK_SLEEP'
+#!/usr/bin/env bash
+exit 0
+MOCK_SLEEP
 chmod +x "$work/bin/"*
+export TEST_PROJECT="$project"
+export TEST_DIGEST="sha256:$(printf '%064d' 0)"
+export TEST_IMAGE="ghcr.io/assali-mohamed-ali/api-medlink@$TEST_DIGEST"
 files=(
   docker-compose.yml docker-compose.server.yml .env .backup.env
   docker/postgres/initdb/10-app-role.sh scripts/db-backup.sh scripts/db-restore.sh
@@ -60,3 +83,18 @@ for file in "${files[@]}"; do
   grep -qx live "$snapshot/$file"
 done
 echo 'PASS invalid configuration refusal, interrupted file replacement restoration, and successful activation'
+
+populate
+if FAIL_READINESS=1 bash deploy/install-compose-config.sh "$project" "$candidate" "$TEST_IMAGE" \
+    https://staging.example.test/readyz >"$work/result" 2>&1; then
+  echo 'Failed readiness was reported as successful' >&2
+  exit 1
+fi
+grep -q 'Rollout failed' "$work/result"
+assert_live
+populate
+bash deploy/install-compose-config.sh "$project" "$candidate" "$TEST_IMAGE" \
+  https://staging.example.test/readyz >"$work/result"
+grep -q 'Previous deployment configuration retained' "$work/result"
+test "$(find "$project" -maxdepth 1 -type d -name '.medlink-rollback.*' | wc -l)" -le 5
+echo 'PASS lock during rollout and readiness, configuration restore, and bounded snapshots'
