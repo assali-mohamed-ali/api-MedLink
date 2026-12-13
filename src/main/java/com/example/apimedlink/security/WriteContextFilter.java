@@ -21,6 +21,8 @@ import org.springframework.web.util.WebUtils;
 /** Binds a browser write to the session generation observed when the action was initiated. */
 public final class WriteContextFilter extends OncePerRequestFilter {
     public static final String HEADER = "X-MedLink-Write-Context";
+    public static final String CONTRACT_HEADER = "X-MedLink-Write-Context-Contract";
+    public static final String CONTRACT_VERSION = "1";
     private static final String COOKIE = "MEDLINK-WRITE-CONTEXT";
     private static final String MATCHED = WriteContextFilter.class.getName() + ".matched";
     private static final Set<String> SAFE = Set.of("GET", "HEAD", "OPTIONS", "TRACE");
@@ -41,6 +43,7 @@ public final class WriteContextFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
+        response.setHeader(CONTRACT_HEADER, CONTRACT_VERSION);
         var previous = WebUtils.getCookie(request, COOKIE);
         var wrapped = new OnCommittedResponseWrapper(response) {
             @Override

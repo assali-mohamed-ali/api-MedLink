@@ -350,6 +350,20 @@ public abstract class FunctionalTestBase {
             return postJson("/api/auth/logout", "");
         }
 
+        /** A write with an explicitly supplied session-generation header (queued-write replay tests). */
+        HttpResponse<String> postWithContext(String path, String json, String context) throws Exception {
+            HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(appUrl(path)))
+                    .header("X-Forwarded-For", forwardedFor)
+                    .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                    .header(com.example.apimedlink.security.WriteContextFilter.HEADER, context)
+                    .POST(HttpRequest.BodyPublishers.ofString(json));
+            String csrf = cookies.value("XSRF-TOKEN");
+            if (csrf != null) {
+                request.header("X-XSRF-TOKEN", csrf);
+            }
+            return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        }
+
         /** A JSON post; {@code withCsrf} echoes the XSRF-TOKEN cookie in the X-XSRF-TOKEN header. */
         HttpResponse<String> post(String path, String json, boolean withCsrf) throws Exception {
             HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(appUrl(path)))

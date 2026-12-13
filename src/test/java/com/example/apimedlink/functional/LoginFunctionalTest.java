@@ -44,6 +44,39 @@ class LoginFunctionalTest extends FunctionalTestBase {
     }
 
     @Test
+    void csrfBootstrapPublishesTheWriteContextContractAndCookie() throws Exception {
+        Browser browser = new Browser();
+
+        HttpResponse<String> response = browser.call("/api/auth/csrf");
+
+        assertThat(response.statusCode()).isEqualTo(204);
+        assertThat(response.headers().firstValue("X-MedLink-Write-Context-Contract")).contains("1");
+        assertThat(browser.cookies.value("MEDLINK-WRITE-CONTEXT")).isNotBlank();
+    }
+
+    @Test
+    void aQueuedWriteReplayedAfterAnAccountSwitchIsRefused() throws Exception {
+        String first = uniqueEmail("context-first");
+        String second = uniqueEmail("context-second");
+        console.createUser(first, PASSWORD);
+        console.createUser(second, PASSWORD);
+        Browser browser = new Browser();
+        assertThat(browser.apiLogin(first, PASSWORD).statusCode()).isEqualTo(200);
+        String originalContext = browser.cookies.value("MEDLINK-WRITE-CONTEXT");
+        assertThat(originalContext).isNotBlank();
+
+        assertThat(browser.logout().statusCode()).isEqualTo(204);
+        assertThat(browser.apiLogin(second, PASSWORD).statusCode()).isEqualTo(200);
+        assertThat(browser.cookies.value("MEDLINK-WRITE-CONTEXT")).isNotEqualTo(originalContext);
+
+        HttpResponse<String> replay = browser.postWithContext("/api/auth/logout", "", originalContext);
+
+        assertThat(replay.statusCode()).isEqualTo(403);
+        assertThat(Browser.json(replay).get("code")).isEqualTo("AUTH_CONTEXT_CHANGED");
+        assertThat(browser.call("/api/auth/me").statusCode()).as("the second session stays open").isEqualTo(200);
+    }
+
+    @Test
     void successfulLoginAndLogoutInvalidateTheBrowserCsrfCookie() throws Exception {
         String email = uniqueEmail("csrf-rotation");
         console.createUser(email, PASSWORD);

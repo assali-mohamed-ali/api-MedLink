@@ -22,6 +22,7 @@ public class CorsConfig {
         cfg.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         // X-XSRF-TOKEN: React echoes the XSRF-TOKEN cookie on every write
         cfg.setAllowedHeaders(List.of("Authorization", "Content-Type", "X-Requested-With", "X-XSRF-TOKEN", WriteContextFilter.HEADER));
+        cfg.setExposedHeaders(List.of(WriteContextFilter.CONTRACT_HEADER));
         cfg.setAllowCredentials(true);
         cfg.setMaxAge(3600L);
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
