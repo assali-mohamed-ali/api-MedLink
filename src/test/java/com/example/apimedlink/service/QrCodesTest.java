@@ -11,6 +11,8 @@ import java.io.ByteArrayInputStream;
 import java.util.Base64;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /**
  * MLink-62: the enrolment answer carries the otpauth URL as a PNG QR code in a data URI, which React shows
@@ -18,18 +20,22 @@ import org.junit.jupiter.api.Test;
  */
 class QrCodesTest {
 
-    static final String URL = Totp.otpauthUrl("staff.dev@medlink.local", Totp.base32(Totp.newSecret()));
+    static final String URL = Totp.otpauthUrl("staff.dev@medlink.local", "EJY2SZCGBU2UHA2343PPC426IEMIFYCE");
 
     @Test
     void theQrCodeIsAPngDataUri() {
         assertThat(QrCodes.pngDataUri(URL)).startsWith("data:image/png;base64,");
     }
 
-    @Test
-    void scanningTheQrCodeGivesBackTheUrl() throws Exception {
-        BufferedImage image = image(QrCodes.pngDataUri(URL));
-
-        assertThat(read(image)).isEqualTo(URL);
+    @ParameterizedTest
+    @CsvSource({
+        "staff.dev@medlink.local,EJY2SZCGBU2UHA2343PPC426IEMIFYCE",
+        "staff+night@example.invalid,ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
+        "praticien.éloïse@example.invalid,234567ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    })
+    void scanningTheQrCodeGivesBackTheUrl(String email, String secret) throws Exception {
+        String url = Totp.otpauthUrl(email, secret);
+        assertThat(read(image(QrCodes.pngDataUri(url)))).isEqualTo(url);
     }
 
     @Test

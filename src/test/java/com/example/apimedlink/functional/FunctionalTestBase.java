@@ -347,7 +347,7 @@ public abstract class FunctionalTestBase {
         }
         /** Logs out as React does: a POST with the CSRF header, no body. */
         HttpResponse<String> logout() throws Exception {
-            return post("/api/auth/logout", "", true);
+            return postJson("/api/auth/logout", "");
         }
 
         /** A JSON post; {@code withCsrf} echoes the XSRF-TOKEN cookie in the X-XSRF-TOKEN header. */
