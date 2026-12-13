@@ -217,6 +217,11 @@ class PatientDocumentFailureIntegrationTest {
         recovered.runDue(due.plusSeconds(3600 + 86_401));
         assertThat(storage.exists(key.getValue())).isFalse();
         assertThat(storage.exists(referenced.getStorageKey())).isTrue();
+
+        // The tombstone is bounded: after the final retention delete the row is no longer retained forever.
+        recovered.runDue(due.plusSeconds(3600 + 8 * 86_400));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM document_upload_recovery WHERE storage_key = ?",
+                Integer.class, key.getValue())).isZero();
     }
 
     @Test

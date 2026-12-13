@@ -240,9 +240,15 @@ exists; its bytes and metadata are effectively immutable through the API.
   all remain. Deleting a patient without documents still returns `204`.
 - **Deleting a staff author** is allowed: `uploaded_by` is `ON DELETE SET NULL`, so the document stays and its
   `uploadedBy` becomes `null`. The patient is not affected.
-- **Rollback cleanup** deletes an object only when its metadata transaction failed. If that delete itself
-  fails, the API logs the orphaned key; there is no reconciliation job. A manual bucket/DB comparison is the
-  operational fallback.
+- **Upload recovery** records every generated storage key in `document_upload_recovery` before the PUT. A
+  failed upload is deleted immediately when possible; otherwise the scheduled worker retries with bounded
+  backoff. A successful DELETE is not treated as final: the row becomes a tombstone (`first_cleaned_at`) and
+  is checked again after 24 hours, then on the same daily cadence for as long as the row exists. This is the
+  deliberate upper bound for an ambiguous PUT: object storage is assumed to have completed or abandoned the
+  request within one day, and the recurring reconciliation removes a late reappearance instead of trusting a
+  single timed-out delete. A tombstone row is removed only if the key has meanwhile become a referenced
+  document. `medlink.documents.recovery.oldest.pending.seconds` exposes backlog age and
+  `medlink.documents.recovery.retry` counts storage retries.
 - Restoring a database without the matching bucket restores metadata whose objects may be missing; back up
   the database and the bucket together.
 
@@ -333,7 +339,7 @@ The `413` can be produced before the controller runs, while the multipart reques
 |---|---|---|
 | `functional/PatientDocumentFunctionalTest` | 25 | Full lifecycle over a real API, Keycloak, Postgres and MinIO: upload `201` + `Location` + DTO, magic-byte typing, title/filename rules, exactly 10 MiB accepted and 10 MiB + 1 refused with `413`, unsupported type, `415`, unknown patient `404`, role refusals, anonymous `401`, empty list/defaults, `size` bounds, pagination/newest-first order, exact download bytes and security headers, RFC 5987 filename, non-owner list `403`/download `404`, staff reading any patient, `409 DOCUMENTS_PRESENT`, and a patient without documents still deletable. |
 | `functional/PatientDocumentAccessFunctionalTest` | 8 | The access matrix specifically: anonymous, patient, practitioner and staff on upload/list/download, owner access, another patient's list (`403`) and download (`404`). |
-| `document/PatientDocumentFailureIntegrationTest` | 5 | Paths a functional test cannot trigger on demand: audit failure on upload rolls back metadata and deletes the object; audit failure on download returns `503` without bytes; a missing object is `503 STORAGE_UNAVAILABLE`; a tampered object is `500 INTERNAL_ERROR`; the audit exception maps to `503 AUDIT_UNAVAILABLE`. It starts its own MinIO so it can delete/overwrite objects. |
+| `document/PatientDocumentFailureIntegrationTest` | 5 | Paths a functional test cannot trigger on demand, including a PUT that completes only after the first delayed successful DELETE is rechecked and removed: audit failure on upload rolls back metadata and deletes the object; audit failure on download returns `503` without bytes; a missing object is `503 STORAGE_UNAVAILABLE`; a tampered object is `500 INTERNAL_ERROR`; the audit exception maps to `503 AUDIT_UNAVAILABLE`. It starts its own MinIO so it can delete/overwrite objects. |
 | `document/AesDocumentCipherTest` | 9 | AES-GCM round trip; AAD binds the document id, patient id and key version; modified byte, unknown version and wrong key are refused; missing/malformed/short/long keys are refused at startup without echoing the key. |
 | `document/DocumentPropertiesTest` | 7 | Startup validation: TLS rule, blank endpoint/bucket, 10 MiB ceiling, missing/active/wrong-sized keys, valid 32-byte base64 key. |
 | `service/DocumentKeyStartupTest` | 4 | The application context starts with a valid document key and refuses a missing, malformed or wrong-sized key without echoing its value. |

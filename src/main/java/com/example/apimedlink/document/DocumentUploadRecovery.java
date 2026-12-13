@@ -20,6 +20,8 @@ public class DocumentUploadRecovery {
     private static final Logger log = LoggerFactory.getLogger(DocumentUploadRecovery.class);
     private static final long GRACE_SECONDS = 3600;
     private static final long RECHECK_SECONDS = 86_400;
+    // Bounded tombstone lifetime: after this, the final delete is attempted once more and the row is removed.
+    private static final long TOMBSTONE_RETENTION_SECONDS = 7 * RECHECK_SECONDS;
 
     private final JdbcTemplate db;
     private final DocumentStorage storage;
@@ -92,10 +94,13 @@ public class DocumentUploadRecovery {
 
     private boolean recoverOne(Instant now) {
         var due = db.query("""
-                SELECT storage_key, attempts FROM document_upload_recovery
+                SELECT storage_key, attempts, first_cleaned_at FROM document_upload_recovery
                 WHERE next_attempt_at <= ? ORDER BY (first_cleaned_at IS NOT NULL), next_attempt_at
                 LIMIT 1 FOR UPDATE SKIP LOCKED
-                """, (row, index) -> new Pending(row.getString(1), row.getInt(2)), utc(now));
+                """, (row, index) -> new Pending(
+                        row.getString(1),
+                        row.getInt(2),
+                        row.getObject(3, OffsetDateTime.class)), utc(now));
         if (due.isEmpty()) {
             return false;
         }
@@ -115,6 +120,12 @@ public class DocumentUploadRecovery {
                 return true;
             }
             // A successful DELETE gives no guarantee about a PUT still being processed by object storage.
+            if (item.firstCleaned() != null
+                    && !item.firstCleaned().plusSeconds(TOMBSTONE_RETENTION_SECONDS).isAfter(utc(now))) {
+                // The bounded recheck window is over. The last delete just succeeded, so stop retaining the key.
+                finish(item.key());
+                return true;
+            }
             db.update("""
                     UPDATE document_upload_recovery
                     SET first_cleaned_at = coalesce(first_cleaned_at, ?), attempts = 0, next_attempt_at = ?
@@ -139,5 +150,5 @@ public class DocumentUploadRecovery {
         return time.atOffset(ZoneOffset.UTC);
     }
 
-    private record Pending(String key, int attempts) { }
+    private record Pending(String key, int attempts, OffsetDateTime firstCleaned) { }
 }
