@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.verify;
@@ -25,6 +26,7 @@ import com.example.apimedlink.repository.UserRepository;
 import com.example.apimedlink.security.Roles;
 import com.example.apimedlink.service.AuditService;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Map;
 import java.util.UUID;
@@ -39,6 +41,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -97,6 +100,9 @@ class PatientDocumentFailureIntegrationTest {
     @Autowired
     TransactionTemplate transactions;
 
+    @Autowired
+    JdbcTemplate jdbc;
+
     @MockitoSpyBean
     DocumentStorage storage;
 
@@ -149,6 +155,69 @@ class PatientDocumentFailureIntegrationTest {
         assertThat(storage.exists(key.getValue())).as("the object is gone").isFalse();
         assertThat(repository.findByPatientId(patientId, PageRequest.of(0, 10)).getTotalElements())
                 .as("the metadata rolled back").isZero();
+    }
+
+    @Test
+    void aCommittedPutWithALostResponseLeavesNoOrphan() {
+        doAnswer(call -> {
+            call.callRealMethod();
+            throw new StorageException("synthetic lost response");
+        }).when(storage).store(anyString(), any(byte[].class));
+
+        assertThatThrownBy(() -> documents.upload(patientId, "Compte rendu", file()))
+                .isInstanceOf(StorageException.class);
+
+        ArgumentCaptor<String> key = ArgumentCaptor.forClass(String.class);
+        verify(storage).store(key.capture(), any(byte[].class));
+        verify(storage).delete(key.getValue());
+        assertThat(storage.exists(key.getValue())).isFalse();
+        assertThat(repository.findByPatientId(patientId, PageRequest.of(0, 10)).getTotalElements()).isZero();
+    }
+
+    @Test
+    void aNewRecoveryWorkerRemovesAnOrphanAfterBothPutAndDeleteResponsesFail() {
+        PatientDocument referenced = documents.upload(patientId, "Référence", file());
+        doAnswer(call -> {
+            call.callRealMethod();
+            throw new StorageException("synthetic lost PUT response");
+        }).when(storage).store(anyString(), any(byte[].class));
+        doThrow(new StorageException("synthetic unavailable DELETE")).when(storage).delete(anyString());
+
+        assertThatThrownBy(() -> documents.upload(patientId, "Orphelin", file()))
+                .isInstanceOf(StorageException.class);
+        ArgumentCaptor<String> key = ArgumentCaptor.forClass(String.class);
+        verify(storage).delete(key.capture());
+        assertThat(storage.exists(key.getValue())).isTrue();
+
+        // Preserve a referenced object even with a stale work entry.
+        jdbc.update("INSERT INTO document_upload_recovery (storage_key, next_attempt_at) VALUES (?, now())",
+                referenced.getStorageKey());
+        var restart = new DocumentUploadRecovery(jdbc, storage, transactions);
+        Instant due = Instant.now().plusSeconds(7200);
+        restart.runDue(due);
+        assertThat(jdbc.queryForObject("SELECT attempts FROM document_upload_recovery WHERE storage_key = ?",
+                Integer.class, key.getValue())).isEqualTo(1);
+
+        reset(storage);
+        var recovered = new DocumentUploadRecovery(jdbc, storage, transactions);
+        recovered.runDue(due.plusSeconds(3600));
+
+        assertThat(storage.exists(key.getValue())).isFalse();
+        assertThat(storage.exists(referenced.getStorageKey())).isTrue();
+        assertThat(repository.findById(referenced.getId())).isPresent();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM document_upload_recovery WHERE storage_key IN (?, ?)",
+                Integer.class, key.getValue(), referenced.getStorageKey())).isZero();
+    }
+
+    @Test
+    void anObjectLargerThanTheMaximumEncryptedPayloadIsRejectedByStorage() {
+        PatientDocument document = documents.upload(patientId, "Compte rendu", file());
+        byte[] oversized = new byte[Math.toIntExact(DocumentProperties.MAX_FILE_SIZE.toBytes()
+                + AesDocumentCipher.PAYLOAD_OVERHEAD_BYTES + 1)];
+        storage.store(document.getStorageKey(), oversized);
+
+        assertThatThrownBy(() -> storage.load(document.getStorageKey()))
+                .isInstanceOf(StorageException.class);
     }
 
     @Test
