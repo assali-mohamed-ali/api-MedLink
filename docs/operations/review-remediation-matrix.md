@@ -38,7 +38,7 @@ The seven staging-based drafts retain their review history and stay held. Master
 - Release and infrastructure owners need an exact signed API/dashboard pair, authenticated staging and controlled rollback. Previous deployment digests in the remediation register are historical. Production SSH readback remains unavailable with the current key.
 - Mail and monitoring owners verify authenticated relay and controlled inbox receipt over the approved network, plus Prometheus labels and delivery to an approved Alertmanager destination. Durable email outbox, identity recovery and fixture/bootstrap implementation remain open.
 
-The master-based [API #203](https://github.com/assali-mohamed-ali/api-MedLink/pull/203) uses trusted actor metadata and verifies signed Dependabot commits against the exact pull-request head. Node tests and actionlint passed at `3267615eda4365d38f36a82944891b4d7338c978`. Mixed-authorship pull requests retain human AI acknowledgment.
+The consolidated [API #203](https://github.com/assali-mohamed-ali/api-MedLink/pull/203) applies the ordinary disclosure policy to all PRs, including Dependabot. The review found that the available REST evidence could not bind the signer to the head commit. The trusted-target policy and its tests are included in API #209. Human AI validation is pending.
 
 ## Reproduce the isolated CSRF test
 

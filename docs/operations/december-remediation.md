@@ -1,6 +1,23 @@
 # December 9 MedLink remediation register
 
-## Release decision
+## Consolidated integration
+
+[API #209](https://github.com/assali-mohamed-ali/api-MedLink/pull/209) and
+[Dashboard #69](https://github.com/assali-mohamed-ali/medlink-dashboard/pull/69)
+carry the remediation branches. Git ancestry includes the current heads of API
+#168 and #202–#208 and Dashboard #68. The results in the original register below
+refer to the stated historical commits. In
+[API CI run 49116788942](https://github.com/assali-mohamed-ali/api-MedLink/actions/runs/49116788942)
+the build job passed. The paired browser job stopped before tests when Maven
+Central returned HTTP 429 resolving the Spring Boot Maven plugin.
+
+The integration adds [patient provisioning and account email recovery](patient-provisioning.md),
+a [staging release-pair verifier](release-pair.md) and a
+[production bootstrap procedure](production-bootstrap.md). Full browser role and
+story coverage, live staging evidence and cross-host deployment recovery remain
+release requirements. Human AI validation is pending.
+
+## Historical release decision
 
 Production readiness is **BLOCKED**. GitHub's production environment in each repository currently uses custom deployment ref policies with zero allowed branches or tags. Both repositories also have `AUTO_DEPLOY_PROD=false`, changed from `true`. The API already had `ENABLE_AUTO_PROMOTION=false`. Before the hold, both production environments reported unrestricted refs and no environment protection rules. The hold covers the dashboard's legacy production branch and tag path, which its `AUTO_DEPLOY_PROD` variable alone does not cover. Production registration is closed.
 

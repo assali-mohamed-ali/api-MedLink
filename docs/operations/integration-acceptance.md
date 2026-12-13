@@ -1,0 +1,62 @@
+# Consolidated integration acceptance
+
+PR history was checked against the published heads. [API #209](https://github.com/assali-mohamed-ali/api-MedLink/pull/209) contains the heads of #168 and #202–#208. [Dashboard #69](https://github.com/assali-mohamed-ali/medlink-dashboard/pull/69) contains the head of #68. This table records the main regression contract and subsequent edits observed at the consolidated starting head.
+
+| Prior PR | Included head | Reconciliation |
+| --- | --- | --- |
+| API #168 | `7a190e8d9d3b505e34bd7a3c56b26abe79774ade` | Staff account results retain batched patient-profile detection. Original patch paths match the consolidated tree. |
+| API #202 | `1a895abf2467a04963441df34beaf5133860e793` | Attestation, Vault subject binding and failure handling survive staging-only Vault and deployment changes. Workflow and Vault paths changed after consolidation. |
+| API #203 | `ad5ae740e87ffae02d3d0a2a86e89358621138a2` | Ordinary human disclosure remains required. Only the contributing guide changed among original patch paths. |
+| API #204 | `31f2a17f8db7cecd9acd4f659a2832fd4c57b157` | Role validation and session-bound write protection remain. The paired checkout pin changed in CI. |
+| API #205 | `79aec5a745c4faafcce159ff8803b95832dc2a49` | The original patch paths match apart from CI. The realm apply tool covers allowlisted fields, with exclusive maintenance still required. |
+| API #206 | `0c33e7b89e4c221c7ce8531d216ece1fa1ecf782` | Account-operation retries respect due times. Original patch paths match. |
+| API #207 | `ed8ba2f0c3268487d8d9f02fb070db11ea2e822f` | Document size limits and durable cleanup remain. The review concern about a PUT completing after the delayed DELETE remains open. |
+| API #208 | `763d636501dcd3b9898dbc750724dd1c834d3f6c` | PostgreSQL distinct-patient aggregation remains. Original patch paths match. |
+| Dashboard #68 | `8d3d37945817f0a1b87d50941ddc28b56dd3d7ac` | Session-bound writes and CSRF recovery remain exercised by the paired CSRF driver. |
+
+## Browser scope on disposable dependencies
+
+The browser job builds the pinned Dashboard and tests against disposable PostgreSQL,
+Keycloak and Mailpit. The protected-route checks are deliberately narrower than story
+acceptance. Full browser acceptance for all stories against deployed staging digests
+is pending. The existing [backlog coverage matrix](../backlog-coverage.md) identifies
+backend and component tests for each story.
+
+| Story | Actor | Workflow | Consolidated Chromium scope |
+| --- | --- | --- | --- |
+| US-01 | Patient | Création de compte patient | Registration and Mailpit verification |
+| US-02 | Patient | Connexion patient | Sign-in, refresh, protected route, role denial and logout |
+| US-03 | Patient | Réinitialisation du mot de passe | Recovery link, password reset and prior-session revocation |
+| US-04 | Patient | Consentement à l’inscription | Signup requires accepting the displayed consent. Negative and stale-consent checks are in the API suite. |
+| US-05 | Patient | Recherche d’un praticien | Browser acceptance pending |
+| US-06 | Patient | Recherche d’un créneau | Browser acceptance pending |
+| US-07 | Patient | Réservation d’un rendez-vous | Browser acceptance pending |
+| US-08 | Patient | Confirmation de réservation | Browser acceptance pending |
+| US-09 | Patient | Annulation d’un rendez-vous | Browser acceptance pending |
+| US-10 | Patient | Report d’un rendez-vous | Browser acceptance pending |
+| US-11 | Patient | Historique des rendez-vous | Protected appointments page access. Historical dataset and filtering still need coverage. |
+| US-12 | Patient | Rappel avant le rendez-vous | Browser acceptance pending |
+| US-13 | Patient | Consultation des résultats d’examens | Browser acceptance pending |
+| US-14 | Patient | Téléchargement d’un document médical | Browser acceptance pending |
+| US-15 | Patient | Gestion du profil patient | Browser acceptance pending |
+| US-16 | Patient | Export et suppression de mes données | Browser acceptance pending |
+| US-17 | Praticien | Connexion praticien avec MFA | Mailed activation, first enrolment code and protected practitioner route |
+| US-18 | Praticien | Définition des disponibilités | Browser acceptance pending |
+| US-19 | Praticien | Agenda multi-sites | Practitioner agenda route access. Multi-site schedule rendering still needs coverage. |
+| US-20 | Praticien | Alerte d’annulation de rendez-vous | Browser acceptance pending |
+| US-21 | Praticien | Blocage de créneaux et absences | Browser acceptance pending |
+| US-22 | Praticien | Recherche parmi mes patients | Browser acceptance pending |
+| US-23 | Praticien | Accès au dossier du patient reçu | Browser acceptance pending |
+| US-24 | Praticien | Rédaction d’un compte-rendu | Browser acceptance pending |
+| US-25 | Praticien | Publication d’un résultat d’examen | Browser acceptance pending |
+| US-26 | Praticien | Historique des comptes-rendus | Browser acceptance pending |
+| US-27 | Membre du personnel administratif | Création de comptes utilisateurs | Staff and practitioner activation through links created by the API. Staff UI account creation still needs coverage. |
+| US-28 | Membre du personnel administratif | Modification et désactivation de comptes | Browser acceptance pending |
+| US-29 | Membre du personnel administratif | Affectation des praticiens aux cliniques | Browser acceptance pending |
+| US-30 | Membre du personnel administratif | Rendez-vous pris pour un patient | Browser acceptance pending |
+| US-31 | Membre du personnel administratif | Supervision des trois cliniques | Browser acceptance pending |
+| US-32 | Membre du personnel administratif | Export de statistiques anonymisées | Browser acceptance pending |
+
+Other paired checks cover explicit stale-CSRF rejection, concurrent retry, and
+session-bound writes across logout and login. All live verification requires
+authorized staging credentials and evidence tied to the exact release manifest.
