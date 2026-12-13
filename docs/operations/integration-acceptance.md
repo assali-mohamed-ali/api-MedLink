@@ -14,6 +14,24 @@ PR history was checked against the published heads. [API #209](https://github.co
 | API #208 | `763d636501dcd3b9898dbc750724dd1c834d3f6c` | PostgreSQL distinct-patient aggregation remains. Original patch paths match. |
 | Dashboard #68 | `8d3d37945817f0a1b87d50941ddc28b56dd3d7ac` | Session-bound writes and CSRF recovery remain exercised by the paired CSRF driver. |
 
+## Final integration remediation
+
+The consolidated branches now address the seven remaining review findings:
+
+| Finding | Correction | Evidence |
+| --- | --- | --- |
+| Activation rollback | `deploy/install-compose-config.sh` keeps the host lock through rollout and readiness, records the previous digest-pinned image, and restores it after a failed rollout or readback. The snapshot is retained with the failure reason. | `deploy/test/install-compose-config.test.sh` (success, readiness failure with rollback, failed rollback). |
+| Email outbox | Account mail is queued in the token transaction and delivered by a bounded background worker with encrypted payloads, retry backoff, terminal failure, payload discard and retention. Pending age and outcome metrics are exposed. | `VerificationOutboxFunctionalTest` (pool of two with a slow relay, terminal failure without payload) and the provisioning runbook. |
+| Abandoned uploads | Recovery deletes immediately when possible, then keeps a tombstone checked daily for seven days. The final check deletes once more and removes the row, so the ledger is bounded. Late PUTs are still covered. | `PatientDocumentFailureIntegrationTest` with real MinIO, including late PUT and the retention bound. |
+| Realm maintenance | Apply and rollback require an exclusive lease. The tool still refuses a plan whose approved fields changed, leaves other managed fields alone, and documents that Keycloak has no atomic conditional update. | 15 Keycloak tests, including lease contention and a concurrent unrelated change. |
+| Release pair and recovery | `deploy/release/coordinate.py` re-verifies the signed pair under a shared lock, deploys API before Dashboard, requires exact digest readback, and rolls back attempted components in reverse order with a recorded `succeeded`, `rolled_back` or `manual_recovery` state. | 7 coordinator tests plus the existing stale-pair and provenance tests; CI runs both suites. |
+| Dashboard compatibility | The API publishes `X-MedLink-Write-Context-Contract: 1`. The client bootstraps the session-generation cookie before a write and refuses a successful answer without the matching contract. | API `LoginFunctionalTest` and dashboard `apiClient.test.ts` (capture, bootstrap, missing and wrong version). |
+| Production path | The dashboard staging workflow has no production deploy job and the configuration guard rejects a production path. Production deployment variables remain on hold. | `scripts/ci/check-deploy-config.test.sh` and the dashboard workflow review. |
+
+The shared lock/state location, signed pair, live readbacks and deployed staging
+acceptance are operator-supplied. The coordinator is offline-tested; no live
+rollout is implied.
+
 ## Browser scope on disposable dependencies
 
 The browser job builds the pinned Dashboard and tests against disposable PostgreSQL,
