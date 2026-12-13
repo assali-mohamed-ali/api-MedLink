@@ -18,6 +18,9 @@ import jakarta.mail.internet.MimeMessage;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -111,6 +114,38 @@ class VerificationOutboxFunctionalTest {
                 SELECT status FROM verification_email_outbox WHERE user_id = ? AND sealed_payload IS NULL
                 """, String.class, id)).isEqualTo("EXPIRED");
         assertThat(new FunctionalTestBase.Mailbox().to(email)).isEmpty();
+    }
+
+    @Test
+    void aSlowRelayDoesNotMakeConcurrentRegistrationsWaitForDelivery() throws Exception {
+        String first = FunctionalTestBase.uniqueEmail("smtp-slow");
+        var delivering = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            delivering.countDown();
+            if (!release.await(45, TimeUnit.SECONDS)) {
+                throw new MailSendException("synthetic relay wait elapsed");
+            }
+            return null;
+        }).doCallRealMethod().when(smtp).send(any(MimeMessage.class));
+        register(first);
+
+        var pool = Executors.newFixedThreadPool(3);
+        try {
+            var worker = pool.submit(() -> outbox.runDue(Instant.now()));
+            try {
+                assertThat(delivering.await(10, TimeUnit.SECONDS)).isTrue();
+                var one = pool.submit(() -> register(FunctionalTestBase.uniqueEmail("smtp-concurrent")));
+                var two = pool.submit(() -> register(FunctionalTestBase.uniqueEmail("smtp-concurrent")));
+                assertThat(one.get(20, TimeUnit.SECONDS)).isNotEqualTo(two.get(20, TimeUnit.SECONDS));
+                assertThat(worker.isDone()).isFalse();
+            } finally {
+                release.countDown();
+            }
+            worker.get(30, TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     private UUID register(String email) {

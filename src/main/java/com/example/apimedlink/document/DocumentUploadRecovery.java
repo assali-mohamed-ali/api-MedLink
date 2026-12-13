@@ -1,5 +1,7 @@
 package com.example.apimedlink.document;
 
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -17,16 +19,30 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class DocumentUploadRecovery {
     private static final Logger log = LoggerFactory.getLogger(DocumentUploadRecovery.class);
     private static final long GRACE_SECONDS = 3600;
+    private static final long RECHECK_SECONDS = 86_400;
 
     private final JdbcTemplate db;
     private final DocumentStorage storage;
     private final TransactionTemplate tx;
 
-    public DocumentUploadRecovery(JdbcTemplate db, DocumentStorage storage, TransactionTemplate transactions) {
+    private final MeterRegistry metrics;
+
+    public DocumentUploadRecovery(JdbcTemplate db, DocumentStorage storage, TransactionTemplate transactions,
+            MeterRegistry metrics) {
         this.db = db;
         this.storage = storage;
+        this.metrics = metrics;
         this.tx = new TransactionTemplate(transactions.getTransactionManager());
         this.tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        Gauge.builder("medlink.documents.recovery.oldest.pending.seconds", this,
+                recovery -> recovery.oldestPendingSeconds()).register(metrics);
+    }
+
+    private double oldestPendingSeconds() {
+        return db.queryForObject("""
+                SELECT coalesce(extract(epoch FROM (now() - min(created_at))), 0)
+                FROM document_upload_recovery WHERE first_cleaned_at IS NULL
+                """, Double.class);
     }
 
     public <T> T complete(String key, Supplier<T> upload) {
@@ -77,7 +93,7 @@ public class DocumentUploadRecovery {
     private boolean recoverOne(Instant now) {
         var due = db.query("""
                 SELECT storage_key, attempts FROM document_upload_recovery
-                WHERE next_attempt_at <= ? ORDER BY next_attempt_at
+                WHERE next_attempt_at <= ? ORDER BY (first_cleaned_at IS NOT NULL), next_attempt_at
                 LIMIT 1 FOR UPDATE SKIP LOCKED
                 """, (row, index) -> new Pending(row.getString(1), row.getInt(2)), utc(now));
         if (due.isEmpty()) {
@@ -92,11 +108,19 @@ public class DocumentUploadRecovery {
                 long delay = Math.min(3600, 30L << attempts);
                 db.update("UPDATE document_upload_recovery SET attempts = ?, next_attempt_at = ? WHERE storage_key = ?",
                         attempts, utc(now.plusSeconds(delay)), item.key());
+                metrics.counter("medlink.documents.recovery.retry").increment();
                 if (attempts >= 5) {
                     log.warn("Document cleanup is still failing after repeated storage retries");
                 }
                 return true;
             }
+            // A successful DELETE gives no guarantee about a PUT still being processed by object storage.
+            db.update("""
+                    UPDATE document_upload_recovery
+                    SET first_cleaned_at = coalesce(first_cleaned_at, ?), attempts = 0, next_attempt_at = ?
+                    WHERE storage_key = ?
+                    """, utc(now), utc(now.plusSeconds(RECHECK_SECONDS)), item.key());
+            return true;
         }
         finish(item.key());
         return true;

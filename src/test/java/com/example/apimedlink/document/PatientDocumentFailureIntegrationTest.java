@@ -26,6 +26,7 @@ import com.example.apimedlink.repository.UserRepository;
 import com.example.apimedlink.security.Roles;
 import com.example.apimedlink.service.AuditService;
 import java.nio.charset.StandardCharsets;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Map;
@@ -192,21 +193,30 @@ class PatientDocumentFailureIntegrationTest {
         // Preserve a referenced object even with a stale work entry.
         jdbc.update("INSERT INTO document_upload_recovery (storage_key, next_attempt_at) VALUES (?, now())",
                 referenced.getStorageKey());
-        var restart = new DocumentUploadRecovery(jdbc, storage, transactions);
+        var restart = new DocumentUploadRecovery(jdbc, storage, transactions, new SimpleMeterRegistry());
         Instant due = Instant.now().plusSeconds(7200);
         restart.runDue(due);
         assertThat(jdbc.queryForObject("SELECT attempts FROM document_upload_recovery WHERE storage_key = ?",
                 Integer.class, key.getValue())).isEqualTo(1);
 
         reset(storage);
-        var recovered = new DocumentUploadRecovery(jdbc, storage, transactions);
+        var recovered = new DocumentUploadRecovery(jdbc, storage, transactions, new SimpleMeterRegistry());
         recovered.runDue(due.plusSeconds(3600));
 
         assertThat(storage.exists(key.getValue())).isFalse();
         assertThat(storage.exists(referenced.getStorageKey())).isTrue();
         assertThat(repository.findById(referenced.getId())).isPresent();
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM document_upload_recovery WHERE storage_key IN (?, ?)",
-                Integer.class, key.getValue(), referenced.getStorageKey())).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM document_upload_recovery WHERE storage_key = ?",
+                Integer.class, referenced.getStorageKey())).isZero();
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM document_upload_recovery WHERE storage_key = ? AND first_cleaned_at IS NOT NULL
+                """, Integer.class, key.getValue())).isEqualTo(1);
+
+        // Model a PUT that finishes only after the first delayed successful DELETE.
+        storage.store(key.getValue(), new byte[] {1, 2, 3});
+        recovered.runDue(due.plusSeconds(3600 + 86_401));
+        assertThat(storage.exists(key.getValue())).isFalse();
+        assertThat(storage.exists(referenced.getStorageKey())).isTrue();
     }
 
     @Test
