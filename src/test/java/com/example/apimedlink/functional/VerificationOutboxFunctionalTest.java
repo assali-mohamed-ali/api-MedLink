@@ -26,6 +26,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.mail.MailSendException;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.JavaMailSenderImpl;
@@ -60,6 +61,9 @@ class VerificationOutboxFunctionalTest {
 
     @Autowired
     JdbcTemplate db;
+
+    @Autowired
+    MeterRegistry metrics;
 
     @MockitoSpyBean
     JavaMailSender smtp;
@@ -114,6 +118,26 @@ class VerificationOutboxFunctionalTest {
                 SELECT status FROM verification_email_outbox WHERE user_id = ? AND sealed_payload IS NULL
                 """, String.class, id)).isEqualTo("EXPIRED");
         assertThat(new FunctionalTestBase.Mailbox().to(email)).isEmpty();
+    }
+
+    @Test
+    void aRelayThatKeepsFailingReachesATerminalStateWithoutRetainingThePayload() throws Exception {
+        String email = "smtp-terminal-" + UUID.randomUUID() + "@example.com";
+        doThrow(new MailSendException("synthetic permanent relay failure"))
+                .when(smtp).send(any(MimeMessage.class));
+        UUID id = register(email);
+        Instant now = Instant.now();
+        for (int attempt = 1; attempt <= 8; attempt++) {
+            outbox.runDue(now.plusSeconds(7200L * attempt));
+        }
+
+        assertThat(db.queryForObject("""
+                SELECT status FROM verification_email_outbox WHERE user_id = ? AND sealed_payload IS NULL
+                """, String.class, id)).isEqualTo("FAILED");
+        assertThat(db.queryForObject("SELECT attempts FROM verification_email_outbox WHERE user_id = ?",
+                Integer.class, id)).isEqualTo(7);
+        assertThat(metrics.get("medlink.mail.verification.outbox").tag("outcome", "FAILED").counter().count())
+                .isGreaterThanOrEqualTo(1);
     }
 
     @Test

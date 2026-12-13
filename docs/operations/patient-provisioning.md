@@ -33,12 +33,14 @@ that exact UUID before considering verification resend.
 
 Account mail is queued in the same transaction as the corresponding token. The
 worker checks purpose, expiry and whether the address still matches the account,
-then sends through the configured relay. Retryable failures back off. Expired,
-delivered and terminal rows discard encrypted payloads, and the worker removes
-finished rows after seven days. A stable message ID helps correlate repeated relay
-acceptance. Check `medlink.mail.outbox.pending`,
-`medlink.mail.outbox.oldest.pending.seconds` and `medlink.mail.outbox.retry`.
-Treat the result counter as relay acceptance evidence.
+then sends through the configured relay in a bounded background worker, never on the
+request thread. Retryable failures back off; the eighth failed attempt is terminal.
+Expired, delivered and terminal rows discard encrypted payloads, and the worker
+removes finished rows after seven days. A stable message ID helps correlate repeated
+relay acceptance. Check `medlink.mail.outbox.pending`,
+`medlink.mail.outbox.oldest.pending.seconds` and `medlink.mail.outbox.retry`; the
+counter `medlink.mail.verification.outbox` records `ACCEPTED`, `EXPIRED` and
+`FAILED` outcomes. Treat the result counter as relay acceptance evidence.
 
 After an outage, allow the worker to drain eligible messages. For terminal delivery
 failure, repair the relay and use the relevant product resend or recovery flow to
