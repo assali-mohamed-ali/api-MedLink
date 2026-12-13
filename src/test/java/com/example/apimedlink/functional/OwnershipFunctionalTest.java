@@ -78,7 +78,11 @@ class OwnershipFunctionalTest extends FunctionalTestBase {
         Browser browser = new Browser();
         browser.call("/api/auth/csrf");
 
-        assertForbidden(browser.post("/api/auth/register", "{}", false)); // refused before any controller
+        HttpResponse<String> response = browser.post("/api/auth/register", "{}", false);
+        assertThat(response.statusCode()).isEqualTo(403);
+        assertThat(response.headers().firstValue("Content-Type"))
+                .hasValueSatisfying(type -> assertThat(type).startsWith("application/json"));
+        assertThat(response.body()).contains("\"status\":403", "\"code\":\"FORBIDDEN\"");
     }
 
     private Browser loggedIn(String email, String password) throws Exception {

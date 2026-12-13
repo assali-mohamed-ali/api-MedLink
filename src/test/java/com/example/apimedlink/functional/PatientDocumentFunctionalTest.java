@@ -156,7 +156,7 @@ class PatientDocumentFunctionalTest extends PatientDocumentFunctionalTestBase {
         TestPatient patient = newPatient("doc-media-type");
         Browser staff = staff();
 
-        assertError(staff.post(documentsPath(patient.id()), "{}", true), 415, "UNSUPPORTED_MEDIA_TYPE");
+        assertError(staff.postJson(documentsPath(patient.id()), "{}"), 415, "UNSUPPORTED_MEDIA_TYPE");
     }
 
     @Test

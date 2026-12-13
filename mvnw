@@ -113,6 +113,8 @@ while IFS="=" read -r key value; do
   case "${key-}" in
   distributionUrl) distributionUrl=$(trim "${value-}") ;;
   distributionSha256Sum) distributionSha256Sum=$(trim "${value-}") ;;
+  distributionTarGzSha256Sum) distributionTarGzSha256Sum=$(trim "${value-}") ;;
+  distributionFallbackUrl) distributionFallbackUrl=$(trim "${value-}") ;;
   esac
 done <"$scriptDir/.mvn/wrapper/maven-wrapper.properties"
 [ -n "${distributionUrl-}" ] || die "cannot read distributionUrl property in $scriptDir/.mvn/wrapper/maven-wrapper.properties"
@@ -177,6 +179,13 @@ verbose "Downloading to: $TMP_DOWNLOAD_DIR/$distributionUrlName"
 
 # select .zip or .tar.gz
 if ! command -v unzip >/dev/null; then
+  if [ -n "${distributionSha256Sum-}" ]; then
+    [ -n "${distributionTarGzSha256Sum-}" ] || die "The pinned tar.gz archive requires distributionTarGzSha256Sum"
+    distributionSha256Sum=$distributionTarGzSha256Sum
+  fi
+  if [ -n "${distributionFallbackUrl-}" ]; then
+    distributionFallbackUrl="${distributionFallbackUrl%.zip}.tar.gz"
+  fi
   distributionUrl="${distributionUrl%.zip}.tar.gz"
   distributionUrlName="${distributionUrl##*/}"
 fi
@@ -191,12 +200,22 @@ case "${MVNW_PASSWORD:+has-password}" in
 has-password) [ -n "${MVNW_USERNAME-}" ] || MVNW_USERNAME='' MVNW_PASSWORD='' ;;
 esac
 
+download_archive() {
+  if "$@" "$distributionUrl"; then
+    return 0
+  fi
+  # Use the official archive only for a checksum-pinned distribution without a caller-supplied mirror.
+  [ -z "${MVNW_REPOURL-}" ] && [ -n "${distributionSha256Sum-}" ] && [ -n "${distributionFallbackUrl-}" ] || return 1
+  verbose "Primary download failed, using the configured Apache archive"
+  "$@" "$distributionFallbackUrl"
+}
+
 if [ -z "${MVNW_USERNAME-}" ] && command -v wget >/dev/null; then
   verbose "Found wget ... using wget"
-  wget ${__MVNW_QUIET_WGET:+"$__MVNW_QUIET_WGET"} "$distributionUrl" -O "$TMP_DOWNLOAD_DIR/$distributionUrlName" || die "wget: Failed to fetch $distributionUrl"
+  download_archive wget ${__MVNW_QUIET_WGET:+"$__MVNW_QUIET_WGET"} -O "$TMP_DOWNLOAD_DIR/$distributionUrlName" || die "wget: Failed to fetch $distributionUrl"
 elif [ -z "${MVNW_USERNAME-}" ] && command -v curl >/dev/null; then
   verbose "Found curl ... using curl"
-  curl ${__MVNW_QUIET_CURL:+"$__MVNW_QUIET_CURL"} -f -L -o "$TMP_DOWNLOAD_DIR/$distributionUrlName" "$distributionUrl" || die "curl: Failed to fetch $distributionUrl"
+  download_archive curl ${__MVNW_QUIET_CURL:+"$__MVNW_QUIET_CURL"} -f -L --retry 4 --retry-max-time 90 --connect-timeout 15 -o "$TMP_DOWNLOAD_DIR/$distributionUrlName" || die "curl: Failed to fetch $distributionUrl"
 elif set_java_home; then
   verbose "Falling back to use Java to download"
   javaSource="$TMP_DOWNLOAD_DIR/Downloader.java"

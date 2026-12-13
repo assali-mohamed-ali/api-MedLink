@@ -31,6 +31,7 @@ import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.web.context.SecurityContextRepository;
+import org.springframework.security.web.csrf.CsrfTokenRepository;
 import org.springframework.stereotype.Component;
 
 /**
@@ -54,15 +55,18 @@ public class LoginSessions {
     private final OAuth2AuthorizedClientRepository authorizedClients;
     private final SecurityContextRepository contexts = new HttpSessionSecurityContextRepository();
     private final SecurityContextHolderStrategy holder = SecurityContextHolder.getContextHolderStrategy();
+    private final CsrfTokenRepository csrfTokens;
     private final String sessionCookieName;
     private final Duration idleTimeout;
 
     public LoginSessions(ClientRegistrationRepository registrations,
                          OAuth2AuthorizedClientRepository authorizedClients,
+                         CsrfTokenRepository csrfTokens,
                          @Value("${server.servlet.session.cookie.name:JSESSIONID}") String sessionCookieName,
                          @Value("${server.servlet.session.timeout:30m}") Duration idleTimeout) {
         this.registrations = registrations;
         this.authorizedClients = authorizedClients;
+        this.csrfTokens = csrfTokens;
         this.sessionCookieName = sessionCookieName;
         this.idleTimeout = idleTimeout;
     }
@@ -101,6 +105,7 @@ public class LoginSessions {
                                 access.getTokenValue(), access.getIssuedAt(), access.getExpiresAt()),
                         new OAuth2RefreshToken(tokens.refreshToken(), access.getIssuedAt(), tokens.refreshExpiresAt())),
                 authentication, request, response);
+        csrfTokens.saveToken(null, request, response);
     }
 
     /**
@@ -123,6 +128,7 @@ public class LoginSessions {
         }
         holder.clearContext();
         response.addHeader(HttpHeaders.SET_COOKIE, expiredSessionCookie());
+        csrfTokens.saveToken(null, request, response);
         return refreshToken;
     }
 

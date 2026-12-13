@@ -55,7 +55,7 @@ class MfaEnrolmentLinkFunctionalTest extends FunctionalTestBase {
 
         assertThat(Browser.json(login)).as("the answer is unchanged")
                 .isEqualTo(Map.of("mfaRequired", true, "mfaSetupRequired", true));
-        assertThat(enrolmentMails(email)).isEqualTo(1);
+        assertThat(mailbox.await(email, Mailbox.ENROLMENT_SUBJECT)).hasSize(1);
         assertThat(mailbox.enrolmentToken(email)).matches("[A-Za-z0-9_-]{43}");
         assertThat(mailbox.text(mailbox.to(email, Mailbox.ENROLMENT_SUBJECT).get(0)))
                 .contains("30 minutes").contains("mot de passe");
@@ -69,7 +69,7 @@ class MfaEnrolmentLinkFunctionalTest extends FunctionalTestBase {
         HttpResponse<String> again = new Browser().apiLogin(email, PASSWORD);
 
         assertThat(Browser.json(again)).isEqualTo(Map.of("mfaRequired", true, "mfaSetupRequired", true));
-        assertThat(enrolmentMails(email)).isEqualTo(1);
+        assertThat(mailbox.await(email, Mailbox.ENROLMENT_SUBJECT)).hasSize(1);
     }
 
     @Test

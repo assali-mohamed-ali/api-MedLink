@@ -21,9 +21,11 @@ import com.example.apimedlink.repository.UserRepository;
 import com.example.apimedlink.security.Roles;
 import com.example.apimedlink.service.EmailTokenService;
 import com.example.apimedlink.service.KeycloakAdminService;
+import com.example.apimedlink.service.VerificationEmailOutbox;
 import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
 import jakarta.persistence.EntityNotFoundException;
+import java.time.Instant;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -38,6 +40,7 @@ import org.springframework.http.MediaType;
 import org.springframework.mail.MailSendException;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
@@ -45,12 +48,16 @@ import org.springframework.test.web.servlet.ResultActions;
  * Endpoint 14 (MLink-71): POST /api/auth/account/activate, and the activation mail an admin's account creation
  * sends. Real database; Keycloak and the mail sender are mocks.
  */
-@SpringBootTest
+@SpringBootTest(properties = "app.mail.verification-outbox-interval-ms=3600000")
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
+@Sql(statements = "DELETE FROM verification_email_outbox", executionPhase = Sql.ExecutionPhase.AFTER_TEST_METHOD)
 class AccountActivationControllerTest {
 
     static final String PASSWORD = "Sel-De-Mer-2026!";
+
+    @Autowired
+    VerificationEmailOutbox outbox;
 
     @Autowired
     MockMvc mvc;
@@ -186,6 +193,7 @@ class AccountActivationControllerTest {
         createAsStaff().andExpect(status().isCreated());
 
         ArgumentCaptor<MimeMessage> mail = ArgumentCaptor.forClass(MimeMessage.class);
+        outbox.runDue(Instant.now());
         verify(mailSender).send(mail.capture());
         assertThat(mail.getValue().getAllRecipients()[0].toString()).isEqualTo(email);
         assertThat(mail.getValue().getSubject()).isEqualTo("Activez votre compte MedLink");

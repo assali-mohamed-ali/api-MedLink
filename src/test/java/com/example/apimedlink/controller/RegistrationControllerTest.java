@@ -25,9 +25,13 @@ import com.example.apimedlink.repository.PatientRepository;
 import com.example.apimedlink.repository.UserRepository;
 import com.example.apimedlink.service.ConsentPolicy;
 import com.example.apimedlink.service.KeycloakAdminService;
+import com.example.apimedlink.service.KeycloakUser;
+import com.example.apimedlink.service.VerificationEmailOutbox;
 import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
 import java.time.LocalDate;
+import java.time.Instant;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,11 +42,13 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.MockMvcPrint;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.mail.MailSendException;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -51,14 +57,18 @@ import org.springframework.transaction.support.TransactionTemplate;
  * Endpoint 2 (plan.md §4), MLink-82: POST /api/auth/register, written from the contract.
  * Real database; Keycloak and the mail sender are mocks.
  */
-@SpringBootTest
-@AutoConfigureMockMvc
+@SpringBootTest(properties = "app.mail.verification-outbox-interval-ms=3600000")
+@AutoConfigureMockMvc(print = MockMvcPrint.NONE)
 @Import(TestcontainersConfiguration.class)
+@Sql(statements = "DELETE FROM verification_email_outbox", executionPhase = Sql.ExecutionPhase.AFTER_TEST_METHOD)
 @ExtendWith(OutputCaptureExtension.class)
 class RegistrationControllerTest {
 
     static final String PASSWORD = "Sel-De-Mer-2026!";
     static final String CREATED_MESSAGE = "Vérifiez votre boîte mail pour activer votre compte.";
+
+    @Autowired
+    VerificationEmailOutbox outbox;
 
     @Autowired
     MockMvc mvc;
@@ -88,7 +98,9 @@ class RegistrationControllerTest {
     void setUp() {
         keycloakId = UUID.randomUUID();
         email = "amel-" + keycloakId + "@example.com";
-        when(keycloak.createUser(anyString(), anyString(), anyString(), anyString(), anyString())).thenReturn(keycloakId);
+        when(keycloak.createPendingPatient(anyString(), anyString(), anyString(), anyString())).thenReturn(keycloakId);
+        when(keycloak.findUserByUsername(org.mockito.ArgumentMatchers.startsWith("medlink-registration-")))
+                .thenReturn(Optional.of(new KeycloakUser(keycloakId, email, "Amel", "Ben Salah", false, false)));
         when(mailSender.createMimeMessage()).thenAnswer(i -> new MimeMessage((Session) null));
     }
 
@@ -113,7 +125,8 @@ class RegistrationControllerTest {
     void aValidBodyCreatesTheUserAndThePatientUnderKeycloaksId() throws Exception {
         registerValid().andExpect(status().isCreated()).andExpect(jsonPath("$.message").value(CREATED_MESSAGE));
 
-        verify(keycloak).createUser(email, email, "Amel", "Ben Salah", "/patients");
+        verify(keycloak).createPendingPatient(org.mockito.ArgumentMatchers.startsWith("medlink-registration-"),
+                eq(email), eq("Amel"), eq("Ben Salah"));
         verify(keycloak).setPassword(keycloakId, PASSWORD);
         User user = users.findById(keycloakId).orElseThrow();
         assertThat(user.getEmail()).isEqualTo(email);
@@ -128,6 +141,8 @@ class RegistrationControllerTest {
         assertThat(tokens.findFirstByUserIdAndPurposeOrderByCreatedAtDesc(keycloakId, Purpose.VERIFY_EMAIL)).isPresent();
 
         ArgumentCaptor<MimeMessage> mail = ArgumentCaptor.forClass(MimeMessage.class);
+        outbox.runDue(Instant.now());
+        outbox.runDue(Instant.now());
         verify(mailSender).send(mail.capture());
         assertThat(mail.getValue().getAllRecipients()[0].toString()).isEqualTo(email);
         assertThat(EmailVerificationControllerTest.linkIn(EmailVerificationControllerTest.textOf(mail.getValue())))
@@ -138,7 +153,8 @@ class RegistrationControllerTest {
     void theEmailIsStoredLowerCaseAndTrimmed() throws Exception {
         register(body("  " + email.toUpperCase() + " ", "Amel", "1990-04-12")).andExpect(status().isCreated());
 
-        verify(keycloak).createUser(email, email, "Amel", "Ben Salah", "/patients");
+        verify(keycloak).createPendingPatient(org.mockito.ArgumentMatchers.startsWith("medlink-registration-"),
+                eq(email), eq("Amel"), eq("Ben Salah"));
         assertThat(users.findById(keycloakId).orElseThrow().getEmail()).isEqualTo(email);
     }
 
@@ -149,13 +165,16 @@ class RegistrationControllerTest {
 
         register(json).andExpect(status().isCreated());
 
-        verify(keycloak).createUser(email, email, "Amel", "Ben Salah", "/patients");
+        verify(keycloak).createPendingPatient(org.mockito.ArgumentMatchers.startsWith("medlink-registration-"),
+                eq(email), eq("Amel"), eq("Ben Salah"));
         assertThat(users.findById(keycloakId)).isPresent();
     }
 
     // 2. email already known: same answer as a new account (no enumeration), the owner is warned
     private String onlySentSubject() throws Exception {
         ArgumentCaptor<MimeMessage> mail = ArgumentCaptor.forClass(MimeMessage.class);
+        outbox.runDue(Instant.now());
+        outbox.runDue(Instant.now());
         verify(mailSender).send(mail.capture());
         assertThat(mail.getValue().getAllRecipients()[0].toString()).isEqualTo(email);
         return mail.getValue().getSubject();
@@ -167,13 +186,13 @@ class RegistrationControllerTest {
 
         registerValid().andExpect(status().isCreated()).andExpect(jsonPath("$.message").value(CREATED_MESSAGE));
 
-        verify(keycloak, never()).createUser(anyString(), anyString(), anyString(), anyString(), anyString());
+        verify(keycloak, never()).createPendingPatient(anyString(), anyString(), anyString(), anyString());
         assertThat(onlySentSubject()).isEqualTo("Tentative d'inscription avec votre adresse e-mail MedLink");
     }
 
     @Test
     void anEmailKnownOnlyToKeycloakGetsTheSameAnswerAndNothingIsCreated() throws Exception {
-        when(keycloak.createUser(anyString(), anyString(), anyString(), anyString(), anyString()))
+        when(keycloak.createPendingPatient(anyString(), anyString(), anyString(), anyString()))
                 .thenThrow(new EmailTakenException());
 
         registerValid().andExpect(status().isCreated()).andExpect(jsonPath("$.message").value(CREATED_MESSAGE));
@@ -196,7 +215,7 @@ class RegistrationControllerTest {
                 .andExpect(jsonPath("$.details.birthDate").isNotEmpty())
                 .andExpect(jsonPath("$.details.password").doesNotExist());
 
-        verify(keycloak, never()).createUser(anyString(), anyString(), anyString(), anyString(), anyString());
+        verify(keycloak, never()).createPendingPatient(anyString(), anyString(), anyString(), anyString());
     }
 
     @Test
@@ -223,20 +242,20 @@ class RegistrationControllerTest {
 
     // 5. database failure after the Keycloak user was created
     @Test
-    void aDatabaseFailureDeletesTheKeycloakUser() throws Exception {
+    void aDatabaseIdentityConflictRefusesDeletion() throws Exception {
         // Keycloak hands out an id we already hold under another email: our insert fails
         users.save(User.builder().id(keycloakId).username("other-" + email).email("other-" + email).build());
 
         registerValid().andExpect(status().is5xxServerError());
 
-        verify(keycloak).deleteUser(keycloakId);
+        verify(keycloak, never()).deleteUser(keycloakId);
         assertThat(patients.findById(keycloakId)).isEmpty();
         verify(mailSender, never()).send(any(MimeMessage.class));
     }
 
     @Test
     void keycloakUnreachableIsIdentityUnavailable() throws Exception {
-        when(keycloak.createUser(anyString(), anyString(), anyString(), anyString(), anyString()))
+        when(keycloak.createPendingPatient(anyString(), anyString(), anyString(), anyString()))
                 .thenThrow(new KeycloakUnavailableException("down"));
 
         registerValid().andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.code").value("IDENTITY_UNAVAILABLE"));
@@ -259,7 +278,7 @@ class RegistrationControllerTest {
         mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON).content(body(email, "Amel", "1990-04-12")))
                 .andExpect(status().isForbidden());
 
-        verify(keycloak, never()).createUser(anyString(), anyString(), anyString(), anyString(), anyString());
+        verify(keycloak, never()).createPendingPatient(anyString(), anyString(), anyString(), anyString());
     }
 
     // 7. the password never shows up

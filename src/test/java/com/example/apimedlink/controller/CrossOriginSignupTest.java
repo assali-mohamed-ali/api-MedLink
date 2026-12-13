@@ -61,7 +61,7 @@ class CrossOriginSignupTest {
     void setUp() {
         UUID id = UUID.randomUUID();
         email = "cors-" + id + "@example.com";
-        when(keycloak.createUser(anyString(), anyString(), anyString(), anyString(), anyString())).thenReturn(id);
+        when(keycloak.createPendingPatient(anyString(), anyString(), anyString(), anyString())).thenReturn(id);
         when(mailSender.createMimeMessage()).thenAnswer(i -> new MimeMessage((Session) null));
     }
 
@@ -89,7 +89,7 @@ class CrossOriginSignupTest {
     void theConfiguredOriginStillNeedsTheCsrfHeader() throws Exception {
         mvc.perform(signupFrom(REACT)).andExpect(status().isForbidden());
 
-        verify(keycloak, never()).createUser(anyString(), anyString(), anyString(), anyString(), anyString());
+        verify(keycloak, never()).createPendingPatient(anyString(), anyString(), anyString(), anyString());
     }
 
     @Test
@@ -98,7 +98,7 @@ class CrossOriginSignupTest {
                 .andExpect(status().isForbidden())
                 .andExpect(header().doesNotExist(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN));
 
-        verify(keycloak, never()).createUser(anyString(), anyString(), anyString(), anyString(), anyString());
+        verify(keycloak, never()).createPendingPatient(anyString(), anyString(), anyString(), anyString());
         assertThat(users.findByEmail(email)).isEmpty();
     }
 

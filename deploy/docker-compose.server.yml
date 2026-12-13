@@ -9,6 +9,12 @@ services:
   app:
     image: ${APP_IMAGE:?APP_IMAGE must be set}
     build: !reset null
+    environment:
+      MAIL_HOST: ${MAIL_HOST:?MAIL_HOST must be set}
+      MAIL_PORT: ${MAIL_PORT:?MAIL_PORT must be set}
+      MAIL_USERNAME: ${MAIL_USERNAME:?MAIL_USERNAME must be set}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:?MAIL_PASSWORD must be set}
+      MAIL_FROM: ${MAIL_FROM:?MAIL_FROM must be set}
     restart: unless-stopped
     ports: !override
       - '${API_BIND_ADDRESS:?API_BIND_ADDRESS must be set}:8080:8080'

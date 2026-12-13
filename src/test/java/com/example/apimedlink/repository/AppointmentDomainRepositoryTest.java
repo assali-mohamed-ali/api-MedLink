@@ -16,6 +16,7 @@ import jakarta.persistence.EntityManager;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -52,6 +53,9 @@ class AppointmentDomainRepositoryTest {
 
     @Autowired
     AppointmentRepository appointments;
+
+    @Autowired
+    AppointmentStatsRepository stats;
 
     @Autowired
     EntityManager em;
@@ -95,6 +99,44 @@ class AppointmentDomainRepositoryTest {
         assertThat(read.getSlot().getStartsAt()).isEqualTo(NINE_AM);
         assertThat(read.getSlot().getPractitioner().getId()).isEqualTo(practitioner.getId());
         assertThat(read.getSlot().getClinic().getCity()).isEqualTo("Sousse");
+    }
+
+    @Test
+    void statisticsReturnOneGroupForManyVisitsAndCountDistinctPeopleInPostgres() {
+        Clinic clinic = clinics.save(new Clinic("Clinique", "Sousse"));
+        Practitioner practitioner = practitioners.saveAndFlush(newPractitioner(clinic));
+        Patient first = patients.saveAndFlush(newPatient());
+        Patient second = patients.saveAndFlush(newPatient());
+        Slot slot = slots.saveAndFlush(new Slot(practitioner, clinic, NINE_AM, NINE_AM.plusSeconds(1800)));
+        jdbc.update("""
+                INSERT INTO appointments (id, slot_id, patient_id, booked_by, status, cancelled_at)
+                SELECT gen_random_uuid(), ?, ?, ?, 'CANCELLED', now() FROM generate_series(1, 2000)
+                """, slot.getId(), first.getId(), first.getId());
+        appointments.saveAndFlush(new Appointment(slot, second.getId(), second.getId()));
+
+        var from = Instant.parse("2030-01-07T00:00:00Z");
+        var to = from.plus(1, ChronoUnit.DAYS);
+        var indicators = List.of("APPOINTMENTS_PER_DAY", "APPOINTMENTS_PER_STATUS", "APPOINTMENTS_PER_SPECIALTY");
+        var counts = stats.countGroups(from, to, indicators);
+        assertThat(counts).hasSize(4);
+        assertThat(counts).filteredOn(group -> group.getIndicator().equals("APPOINTMENTS_PER_DAY"))
+                .singleElement().satisfies(group -> {
+                    assertThat(group.getGroupName()).isEqualTo("2030-01-07");
+                    assertThat(group.getAppointmentCount()).isEqualTo(2001);
+                    assertThat(group.getPatientCount()).isEqualTo(2);
+                });
+        assertThat(counts).filteredOn(group -> group.getIndicator().equals("APPOINTMENTS_PER_STATUS"))
+                .filteredOn(group -> group.getGroupName().equals("CANCELLED"))
+                .singleElement().satisfies(group -> {
+                    assertThat(group.getAppointmentCount()).isEqualTo(2000);
+                    assertThat(group.getPatientCount()).isEqualTo(1);
+                });
+        assertThat(counts).filteredOn(group -> group.getIndicator().equals("APPOINTMENTS_PER_SPECIALTY"))
+                .singleElement().satisfies(group -> {
+                    assertThat(group.getGroupName()).isEqualTo(practitioner.getSpecialty().getName());
+                    assertThat(group.getPatientCount()).isEqualTo(2);
+                });
+        assertThat(stats.countGroups(to, to.plus(1, ChronoUnit.DAYS), indicators)).isEmpty();
     }
 
     private Practitioner newPractitioner(Clinic clinic) {

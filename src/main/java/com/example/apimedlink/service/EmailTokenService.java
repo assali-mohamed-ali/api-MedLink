@@ -67,16 +67,29 @@ public class EmailTokenService {
         usable(tokens.findByTokenHash(hash(raw)).filter(t -> t.getUserId().equals(userId)), purpose);
     }
 
+    /** Delivery workers treat invalid or obsolete messages as terminal without rolling back their state update. */
+    @Transactional(readOnly = true)
+    public boolean isValid(String raw, Purpose purpose, UUID userId, Instant now) {
+        return tokens.findByTokenHash(hash(raw))
+                .filter(token -> token.getUserId().equals(userId) && token.getPurpose() == purpose)
+                .filter(token -> isCurrent(token, now))
+                .isPresent();
+    }
+
     private static EmailToken usable(Optional<EmailToken> found, Purpose purpose) {
         EmailToken token = found
                 .filter(t -> t.getPurpose() == purpose)
                 .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "INVALID_TOKEN",
                         "Ce lien n'est pas valide. Vérifiez qu'il est complet ou demandez-en un nouveau."));
-        if (token.getUsedAt() != null || !Instant.now().isBefore(token.getExpiresAt())) {
+        if (!isCurrent(token, Instant.now())) {
             throw new ApiException(HttpStatus.GONE, "TOKEN_EXPIRED",
                     "Ce lien a expiré ou a déjà été utilisé. Demandez-en un nouveau.");
         }
         return token;
+    }
+
+    private static boolean isCurrent(EmailToken token, Instant now) {
+        return token.getUsedAt() == null && now.isBefore(token.getExpiresAt());
     }
 
     /** Older links stop working when a new one is sent. */

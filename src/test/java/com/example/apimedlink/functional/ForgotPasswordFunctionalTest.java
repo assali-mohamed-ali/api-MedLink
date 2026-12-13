@@ -42,7 +42,7 @@ class ForgotPasswordFunctionalTest extends FunctionalTestBase {
         assertThat(a.statusCode()).isEqualTo(202);
         assertThat(b.statusCode()).isEqualTo(202);
         assertThat(a.body()).isEqualTo(b.body());
-        assertThat(mailbox.to(known, SUBJECT)).hasSize(1);
+        assertThat(mailbox.await(known, SUBJECT)).hasSize(1);
         assertThat(mailbox.to(unknown, SUBJECT)).isEmpty();
     }
 
@@ -111,7 +111,7 @@ class ForgotPasswordFunctionalTest extends FunctionalTestBase {
     }
 
     private String tokenIn(String email) {
-        List<Map<?, ?>> mails = mailbox.to(email, SUBJECT);
+        List<Map<?, ?>> mails = mailbox.await(email, SUBJECT);
         assertThat(mails).as("the reset mail").isNotEmpty();
         Matcher link = LINK.matcher(mailbox.text(mails.get(0)));
         assertThat(link.find()).as("the link in the mail").isTrue();

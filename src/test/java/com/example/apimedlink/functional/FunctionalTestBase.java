@@ -347,7 +347,21 @@ public abstract class FunctionalTestBase {
         }
         /** Logs out as React does: a POST with the CSRF header, no body. */
         HttpResponse<String> logout() throws Exception {
-            return post("/api/auth/logout", "", true);
+            return postJson("/api/auth/logout", "");
+        }
+
+        /** A write with an explicitly supplied session-generation header (queued-write replay tests). */
+        HttpResponse<String> postWithContext(String path, String json, String context) throws Exception {
+            HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(appUrl(path)))
+                    .header("X-Forwarded-For", forwardedFor)
+                    .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                    .header(com.example.apimedlink.security.WriteContextFilter.HEADER, context)
+                    .POST(HttpRequest.BodyPublishers.ofString(json));
+            String csrf = cookies.value("XSRF-TOKEN");
+            if (csrf != null) {
+                request.header("X-XSRF-TOKEN", csrf);
+            }
+            return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
         }
 
         /** A JSON post; {@code withCsrf} echoes the XSRF-TOKEN cookie in the X-XSRF-TOKEN header. */
@@ -673,6 +687,23 @@ public abstract class FunctionalTestBase {
             return to(email).stream().filter(m -> subject.equals(m.get("Subject"))).toList();
         }
 
+        List<Map<?, ?>> await(String email, String subject) {
+            long deadline = System.nanoTime() + java.time.Duration.ofSeconds(15).toNanos();
+            do {
+                List<Map<?, ?>> messages = to(email, subject);
+                if (!messages.isEmpty()) {
+                    return messages;
+                }
+                try {
+                    Thread.sleep(100);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError("Interrupted waiting for mail", interrupted);
+                }
+            } while (System.nanoTime() < deadline);
+            throw new AssertionError("No mail with subject " + subject + " to " + email);
+        }
+
         String text(Map<?, ?> mail) {
             return (String) http.get().uri("/api/v1/message/{id}", mail.get("ID")).retrieve().body(Map.class).get("Text");
         }
@@ -688,10 +719,7 @@ public abstract class FunctionalTestBase {
         }
 
         private String token(String email, String subject, Pattern linkPattern) {
-            List<Map<?, ?>> mails = to(email, subject);
-            if (mails.isEmpty()) {
-                throw new AssertionError("no mail \"" + subject + "\" to " + email);
-            }
+            List<Map<?, ?>> mails = await(email, subject);
             Matcher link = linkPattern.matcher(text(mails.get(0)));
             if (!link.find()) {
                 throw new AssertionError("no link in the mail \"" + subject + "\" to " + email);

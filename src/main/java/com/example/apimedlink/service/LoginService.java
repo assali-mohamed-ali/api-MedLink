@@ -83,6 +83,10 @@ public class LoginService {
             }
             // One person, one role: an account left in two MedLink groups gets no session rather than a mixed one
             List<String> roles = ourRoles(token);
+            if (roles.isEmpty()) {
+                log.warn("Login refused for user {}: missing MedLink role", subject);
+                throw setupIncomplete();
+            }
             if (roles.size() > 1) {
                 log.warn("Login refused for user {}: holds more than one role {}", token.getSubject(), roles);
                 throw setupIncomplete();

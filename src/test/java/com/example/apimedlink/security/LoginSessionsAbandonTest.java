@@ -14,6 +14,7 @@ import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.security.oauth2.client.web.OAuth2AuthorizedClientRepository;
+import org.springframework.security.web.csrf.CsrfTokenRepository;
 
 /**
  * What is left of a login whose session could not be opened is cleaned up, and the cleanup never hides the
@@ -24,6 +25,7 @@ class LoginSessionsAbandonTest {
     final LoginSessions sessions = new LoginSessions(
             mock(ClientRegistrationRepository.class),
             mock(OAuth2AuthorizedClientRepository.class),
+            mock(CsrfTokenRepository.class),
             "JSESSIONID",
             Duration.ofMinutes(30));
 

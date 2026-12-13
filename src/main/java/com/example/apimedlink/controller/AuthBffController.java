@@ -4,9 +4,12 @@ import com.example.apimedlink.dto.MessageResponse;
 import com.example.apimedlink.dto.RegisterRequest;
 import com.example.apimedlink.dto.ResendVerificationRequest;
 import com.example.apimedlink.dto.VerifyEmailRequest;
+import com.example.apimedlink.exception.ApiException;
 import com.example.apimedlink.mapper.PatientMapper;
 import com.example.apimedlink.service.EmailVerificationService;
 import com.example.apimedlink.service.RegistrationService;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.web.csrf.CsrfToken;
@@ -32,9 +35,19 @@ public class AuthBffController {
     private final RegistrationService registration;
     private final EmailVerificationService verification;
 
-    public AuthBffController(RegistrationService registration, EmailVerificationService verification) {
+    private final Counter registrationsAccepted;
+    private final Counter registrationsClosed;
+    private final Counter registrationsRejected;
+    private final Counter registrationInfrastructureErrors;
+
+    public AuthBffController(RegistrationService registration, EmailVerificationService verification,
+                             MeterRegistry registry) {
         this.registration = registration;
         this.verification = verification;
+        registrationsAccepted = registry.counter("medlink.registration", "outcome", "accepted");
+        registrationsClosed = registry.counter("medlink.registration", "outcome", "closed");
+        registrationsRejected = registry.counter("medlink.registration", "outcome", "rejected");
+        registrationInfrastructureErrors = registry.counter("medlink.registration", "outcome", "infrastructure_error");
     }
 
     /**
@@ -51,7 +64,22 @@ public class AuthBffController {
     @PostMapping("/register")
     @ResponseStatus(HttpStatus.CREATED)
     public MessageResponse register(@Valid @RequestBody RegisterRequest request) {
-        registration.register(request.email(), request.password(), PatientMapper.toNewPatient(request));
+        try {
+            registration.register(request.email(), request.password(), PatientMapper.toNewPatient(request));
+            registrationsAccepted.increment();
+        } catch (ApiException error) {
+            if ("CONSENT_UNAVAILABLE".equals(error.getCode())) {
+                registrationsClosed.increment();
+            } else if (error.getStatus().is5xxServerError()) {
+                registrationInfrastructureErrors.increment();
+            } else {
+                registrationsRejected.increment();
+            }
+            throw error;
+        } catch (RuntimeException error) {
+            registrationInfrastructureErrors.increment();
+            throw error;
+        }
         return new MessageResponse(REGISTERED_MESSAGE);
     }
 
