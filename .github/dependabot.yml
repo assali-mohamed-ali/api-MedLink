@@ -84,6 +84,10 @@ updates:
     open-pull-requests-limit: 5
     cooldown:
       default-days: 7
+    # Upgrade both persistent databases only through a reviewed migration.
+    ignore:
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
     groups:
       compose-images:
         applies-to: version-updates
